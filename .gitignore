@@ -1,3 +1,4 @@
 # ignore virtual environment folders
 venv/   
 .venv/
+.vscode/
