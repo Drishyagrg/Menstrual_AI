@@ -7,8 +7,7 @@ class CycleRecord(models.Model):
     start_date = models.DateField()
     end_date = models.DateField()
     
-    flow_intensity = models.CharField(max_length=20, 
-    choices=[
+    flow_intensity = models.CharField(max_length=20, choices=[
         ("light", "Light"),
         ("medium", "Medium"),
         ("heavy", "Heavy"),
