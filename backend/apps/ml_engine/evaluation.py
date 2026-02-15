@@ -14,7 +14,7 @@ def evaluate_model(model, cycle_lengths):
     
     y_pred = model.predict(X)
 
-    mae = mean_absolute_error(y_true, p_pred)
+    mae = mean_absolute_error(y_true, y_pred)
     rmse = np.sqrt(mean_squared_error(y_true, y_pred))
 
     return float(mae), float(rmse)
