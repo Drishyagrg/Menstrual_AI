@@ -1,0 +1,258 @@
+.wrap {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 28px 18px 40px;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 44px;
+  letter-spacing: -0.02em;
+  color: #2b1f2a;
+}
+
+.sub {
+  margin: 8px 0 0;
+  opacity: 0.75;
+  font-size: 14px;
+}
+
+/* layout */
+.grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  margin-top: 18px;
+}
+
+/* cards */
+.card {
+  border-radius: 20px;
+  padding: 18px;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(255, 192, 203, 0.35);
+  box-shadow: 0 10px 30px rgba(160, 120, 150, 0.12);
+  backdrop-filter: blur(10px);
+}
+
+.card h2 {
+  margin: 0 0 14px;
+  font-size: 18px;
+  color: #3b2436;
+}
+
+/* form rows */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.row2 {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* inputs */
+input[type="number"],
+input[type="date"] {
+  padding: 12px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(200, 120, 160, 0.35);
+  background: rgba(255, 255, 255, 0.85);
+  color: #2b1f2a;
+  width: 170px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
+input[type="number"]:focus,
+input[type="date"]:focus {
+  border-color: rgba(200, 70, 130, 0.65);
+  box-shadow: 0 0 0 4px rgba(255, 120, 180, 0.18);
+}
+
+/* buttons */
+button {
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: none;
+  cursor: pointer;
+  font-weight: 700;
+
+  /* rose gradient */
+  background: linear-gradient(135deg, #ff7eb3 0%, #ff758c 45%, #ff4d6d 100%);
+  color: white;
+  box-shadow: 0 10px 20px rgba(255, 77, 109, 0.22);
+  transition: transform 0.08s ease, opacity 0.15s ease;
+}
+
+button:hover {
+  opacity: 0.95;
+}
+
+button:active {
+  transform: scale(0.98);
+}
+
+/* text hints */
+.hint {
+  margin-top: 12px;
+  opacity: 0.75;
+  font-size: 14px;
+}
+
+.pred {
+  display: grid;
+  gap: 12px;
+}
+
+.label {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.value {
+  font-size: 16px;
+  font-weight: 800;
+  color: #3b2436;
+}
+
+.tiny {
+  font-size: 12px;
+  opacity: 0.7;
+  margin-top: 10px;
+}
+
+/* list */
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(200, 120, 160, 0.25);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+/* remove button */
+.danger {
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(255, 77, 109, 0.35);
+  color: #ff4d6d;
+  box-shadow: none;
+}
+
+.danger:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.ghost {
+  margin-top: 12px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.65);
+  color: #3b2436;
+  border: 1px solid rgba(200, 120, 160, 0.25);
+  box-shadow: none;
+}
+
+.footer {
+  margin-top: 22px;
+  opacity: 0.65;
+  font-size: 12px;
+  text-align: center;
+}
+.tabs {
+  display: flex;
+  gap: 10px;
+  margin: 14px 0 6px;
+  flex-wrap: wrap;
+}
+
+.tabBtn {
+  background: rgba(255, 255, 255, 0.7);
+  color: #3b2436;
+  border: 1px solid rgba(200, 120, 160, 0.25);
+  box-shadow: none;
+}
+
+.tabActive {
+  background: linear-gradient(135deg, #ff7eb3 0%, #ff758c 45%, #ff4d6d 100%);
+  color: white;
+  border: none;
+}
+
+.pillWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.pill {
+  padding: 10px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 120, 160, 0.25);
+  background: rgba(255, 255, 255, 0.7);
+  color: #3b2436;
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.pillOn {
+  background: rgba(255, 120, 180, 0.18);
+  border-color: rgba(255, 77, 109, 0.35);
+}
+
+.stack {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.textarea {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(200, 120, 160, 0.35);
+  background: rgba(255, 255, 255, 0.85);
+  color: #2b1f2a;
+  outline: none;
+}
+
+.recGrid {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.recCard {
+  border-radius: 16px;
+  padding: 14px;
+  border: 1px solid rgba(200, 120, 160, 0.25);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.recTitle {
+  font-weight: 900;
+  font-size: 16px;
+  margin-bottom: 6px;
+  color: #3b2436;
+}
+
+.recWhy, .recWhat {
+  font-size: 14px;
+  opacity: 0.95;
+  margin: 6px 0;
+}
