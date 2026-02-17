@@ -14,6 +14,13 @@ from apps.ml_engine.evaluation import evaluate_model
 from datetime import timedelta
 import numpy as np
 
+from django.views.decorators.csrf import csrf_exempt
+from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+from apps.cycles.models import DailyLog
+import json
+
+
 # from apps.cycles.services import (
 #     mean_cycle_length,
 #     cycle_variability,
@@ -70,6 +77,38 @@ def prediction_summary(request):
         }
     })
 
+
+@login_required
+@csrf_exempt
+def daily_log(request):
+    user = request.user.userprofile
+
+    if request.method == "POST":
+        data = json.loads(request.body)
+        log, created = DailyLog.objects.update_or_create(
+            user=user,
+            log_date=data.get("log_date"),
+            defaults={
+                "mood": data.get("mood"),
+                "energy": data.get("energy"),
+                "symptoms": data.get("symptoms", {}),
+                "notes": data.get("notes", "")
+            }
+        )
+        return JsonResponse({"status": "success", "created": created})
+
+    elif request.method == "GET":
+        logs = DailyLog.objects.filter(user=user).order_by("-log_date")
+        data = [
+            {
+                "date": l.log_date,
+                "mood": l.mood,
+                "energy": l.energy,
+                "symptoms": l.symptoms,
+                "notes": l.notes
+            } for l in logs
+        ]
+        return JsonResponse({"daily_logs": data})
 
 
 
