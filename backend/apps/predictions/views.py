@@ -27,7 +27,7 @@ import json
 #     variability_type,
 # )
 
-# from .services import infer_daily_state
+# from .services import infer_daily_suggestions
 
 @login_required
 def prediction_summary(request):

@@ -1,7 +1,7 @@
 from apps.chatbot.knowledge import FAQ_KNOWLEDGE
 from apps.cycles.models import CycleRecord
 from apps.cycles.services import predict_next_start_date
-from apps.predictions.services import infer_daily_state
+from apps.predictions.services import infer_daily_suggestions
 
 def chatbot_response(message, user):
     msg = message.lower()
@@ -17,7 +17,7 @@ def chatbot_response(message, user):
         
     if "feel" in msg or "mood" in msg:
         cycles = list(CycleRecord.objects.filter(user=user.userprofile))
-        suggestions = infer_daily_state(cycles)
+        suggestions = infer_daily_suggestions(user, cycles)
         return " ".join(suggestions) if suggestions else "You seem fine today."
 
     # 2. General info (retrieval-based)
