@@ -40,7 +40,7 @@ def chatbot_response(message, user):
     msg = message.lower().strip()
     cycles = list(CycleRecord.objects.filter(user=user.userprofile).order_by("start_date"))
 
-    # --- 1. Next period prediction ---
+    # 1. Next period prediction
     if any(k in msg for k in ["next period", "when is my period", "period date", "next cycle"]):
         predicted = predict_next_start_date(cycles)
         if predicted:
@@ -51,7 +51,7 @@ def chatbot_response(message, user):
             return reply
         return "I need at least 2 cycle records to predict your next period. Please log more cycles."
 
-    # --- 2. Cycle regularity ---
+    # 2. Cycle regularity
     if any(k in msg for k in ["regular", "irregular", "is my cycle"]):
         var = cycle_variability(cycles)
         v_type = variability_type(var)
@@ -63,7 +63,7 @@ def chatbot_response(message, user):
             f"A variability below 2 days is regular; above 5 days is irregular."
         )
 
-    # --- 3. Confidence / accuracy ---
+    # 3. Confidence / accuracy 
     if any(k in msg for k in ["confidence", "accurate", "how sure", "uncertainty"]):
         ci_lower, ci_upper = _get_confidence_info(cycles)
         if ci_lower and ci_upper:
@@ -74,19 +74,19 @@ def chatbot_response(message, user):
             )
         return "I need more cycle data to compute a confidence interval."
 
-    # --- 4. Mean cycle length ---
+    # 4. Mean cycle length
     if any(k in msg for k in ["average", "mean cycle", "how long is my cycle"]):
         mean = mean_cycle_length(cycles)
         if mean:
             return f"Your average cycle length is {mean} days, based on {len(cycles)} logged cycles."
         return "I need at least 2 cycle records to calculate your average cycle length."
 
-    # --- 5. Mood / feel / suggestions ---
+    # 5. Mood / feel / suggestions 
     if any(k in msg for k in ["feel", "mood", "suggestion", "advice", "help me", "tips"]):
         suggestions = infer_daily_suggestions(user, cycles)
         return " ".join(suggestions) if suggestions else "You seem fine today. Keep tracking!"
 
-    # --- 6. Variability ---
+    # 6. Variability
     if any(k in msg for k in ["variability", "std", "standard deviation"]):
         var = cycle_variability(cycles)
         if var is not None:
@@ -96,12 +96,12 @@ def chatbot_response(message, user):
             )
         return "Log at least 3 cycles to compute variability."
 
-    # --- 7. General FAQ knowledge base ---
+    # 7. General FAQ knowledge base 
     for key in FAQ_KNOWLEDGE:
         if key in msg:
             return FAQ_KNOWLEDGE[key]
 
-    # --- 8. Default fallback ---
+    # 8. Default fallback
     return (
         "I can help with menstrual health queries. Try asking: "
         "'When is my next period?', 'Is my cycle regular?', "

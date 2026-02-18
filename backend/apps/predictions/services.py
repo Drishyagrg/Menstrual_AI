@@ -25,18 +25,18 @@ def infer_daily_suggestions(user, cycles):
     suggestions = []
     today = date.today()
 
-    # --- Rule 1: Period Reminder ---
+    # Rule 1: Period Reminder 
     reminder = check_period_reminder(cycles)
     if reminder:
         suggestions.append(reminder)
 
-    # --- Rule 2: Period Window ±1 day ---
+    # Rule 2: Period Window ±1 day 
     predicted_start = predict_next_start_date(cycles)
     if predicted_start and abs((predicted_start - today).days) <= 1:
         suggestions.append("Your period may start around today.")
         suggestions.append("You may feel tired or experience cramps. Rest and stay hydrated.")
 
-    # --- Rule 3: Mood + Symptom Based (from DailyLog) ---
+    # Rule 3: Mood + Symptom Based (from DailyLog)
     latest_log = DailyLog.objects.filter(user=user).order_by("-log_date").first()
     if latest_log:
         mood = latest_log.mood
@@ -64,7 +64,7 @@ def infer_daily_suggestions(user, cycles):
         if symptoms.get("acne"):
             suggestions.append("Hormonal acne can flare around your cycle. Gentle skincare routines help.")
 
-    # --- Rule 4: Cycle Variability Insight ---
+    # Rule 4: Cycle Variability Insight 
     var_value = cycle_variability(cycles)
     var_type = variability_type(var_value)
     if var_value and var_value > 5:

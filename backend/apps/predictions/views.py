@@ -34,39 +34,39 @@ def prediction_summary(request):
             "error": "Not enough data. Please log at least 3 cycles to get predictions."
         }, status=400)
 
-    # --- Step 1: Prepare data ---
+    # Step 1: Prepare data
     cycle_lengths = prepare_cycle_data(cycles)
 
-    # --- Step 2: Ridge Regression (Section 4.4.1) ---
+    # Step 2: Ridge Regression 
     model, last_length, features = train_ridge_model(cycle_lengths)
     if model is None:
         return JsonResponse({"error": "Model training failed. Log more cycles."}, status=400)
 
     regression_pred = predict_next_length(model, cycle_lengths)
 
-    # --- Step 3: EWMA Smoothing (Section 4.5, Equation 4.7) ---
+    # Step 3: EWMA Smoothing
     ewma_pred = apply_ewma(cycle_lengths)
 
-    # --- Step 4: Final Prediction — Equation (4.8) ---
+    # Step 4: Final Prediction
     # Combine regression + EWMA for stability
     final_length = round((regression_pred + ewma_pred) / 2, 2)
 
-    # --- Step 5: Next Date — Equation (4.9): Dnext = Dlast + Cfinal ---
+    # Step 5: Next Date : Dnext = Dlast + Cfinal
     last_start = cycles[-1].start_date
     predicted_date = last_start + timedelta(days=int(final_length))
 
-    # --- Step 6: Confidence Interval — Equation (4.10): CI = Cfinal ± 1.96σ ---
+    # Step 6: Confidence Interval — Equation (4.10): CI = Cfinal ± 1.96σ 
     std_dev = float(np.std(cycle_lengths))
     ci_lower, ci_upper = confidence_interval(final_length, std_dev)
 
-    # --- Step 7: Variability Classification (Section 4.8) ---
+    # Step 7: Variability Classification 
     var_value = cycle_variability(cycles)
     var_type = variability_type(var_value)
 
-    # --- Step 8: Model Evaluation ---
+    # Step 8: Model Evaluation 
     mae, rmse = evaluate_model(model, cycle_lengths)
 
-    # --- Step 9: Save Prediction to DB ---
+    # Step 9: Save Prediction to DB 
     prediction = Prediction.objects.create(
         user=request.user.userprofile,
         predicted_cycle_length=final_length,
@@ -86,7 +86,7 @@ def prediction_summary(request):
             training_data_size=len(cycle_lengths),
         )
 
-    # --- Step 10: Generate Reminders (Section 4.9) ---
+    # Step 10: Generate Reminders 
     _generate_reminders(request.user.userprofile, prediction, predicted_date)
 
     return JsonResponse({

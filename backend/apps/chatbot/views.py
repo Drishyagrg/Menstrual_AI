@@ -16,7 +16,7 @@ def chat(request):
 
     reply = chatbot_response(message, request.user)
 
-    # Persist to ChatMessage table (ER diagram)
+    # Persist to ChatMessage table
     save_chat_message(request.user.userprofile, message, reply)
 
     return JsonResponse({"reply": reply})
