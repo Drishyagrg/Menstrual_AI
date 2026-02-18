@@ -1,20 +1,21 @@
 import numpy as np
 from sklearn.metrics import mean_absolute_error, mean_squared_error
+from apps.ml_engine.regression import build_feature_matrix
+
 
 def evaluate_model(model, cycle_lengths):
     """
-    Compute MAE and RMSE
+    Compute MAE and RMSE — Section 5.2 (Model Evaluation Module).
+    Uses the same feature matrix as training for consistent evaluation.
     """
-    
-    if len(cycle_lengths)<3:
+    if model is None or len(cycle_lengths) < 3:
         return None, None
-        
-    X= cycle_lengths[:-1].reshape(-1,1)
-    y_true = cycle_lengths[1:]
-    
+
+    X, y_true = build_feature_matrix(cycle_lengths)
+    if X is None or len(X) < 2:
+        return None, None
+
     y_pred = model.predict(X)
-
     mae = mean_absolute_error(y_true, y_pred)
-    rmse = np.sqrt(mean_squared_error(y_true, y_pred))
-
-    return float(mae), float(rmse)
+    rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
+    return round(float(mae), 2), round(rmse, 2)
