@@ -360,13 +360,20 @@ def ensemble_predict(cycle_lengths, use_cache=True):
     spread = float(np.std(preds)) if len(preds) > 1 else 0.0
     confidence = "high" if spread < 1.5 else ("medium" if spread < 3.0 else "low")
 
-    # Build serializable result (strip non-serializable model objects)
+    # Build result dict — keeps model objects for in-process evaluation,
+    # consumers should strip non-serializable keys before JSON output.
     result_info = {}
     for name, info in results.items():
         result_info[name] = {
             "prediction": info["prediction"],
             "weight": info["weight"],
         }
+        # Attach model objects for evaluation (not JSON-serializable)
+        if "model" in info:
+            result_info[name]["model"] = info["model"]
+        if "scaler" in info:
+            result_info[name]["scaler"] = info["scaler"]
+
     result_info["_ensemble"] = {
         "final_prediction": final,
         "spread": round(spread, 2),
