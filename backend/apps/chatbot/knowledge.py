@@ -1,3 +1,9 @@
+"""
+Chatbot Knowledge Base — Upgraded with TF-IDF + Cosine Similarity.
+Each entry has multiple 'queries' (different phrasings) mapped to one answer.
+The NLP engine vectorizes all queries and finds the closest match.
+"""
+
 FAQ_KNOWLEDGE = {
     "normal cycle": (
         "A normal menstrual cycle usually ranges between 21 to 35 days. "
@@ -33,7 +39,8 @@ FAQ_KNOWLEDGE = {
         "and give more stable, reliable predictions by weighing recent cycles more heavily."
     ),
     "how prediction works": (
-        "This system uses Ridge Regression combined with EWMA smoothing to predict your next cycle. "
+        "This system uses an ensemble of Ridge Regression, Random Forest, and SVR "
+        "combined with EWMA smoothing to predict your next cycle. "
         "It learns from your personal cycle history rather than population averages, "
         "making predictions more personalized over time."
     ),
@@ -53,4 +60,71 @@ FAQ_KNOWLEDGE = {
         "Hormonal headaches often occur before or during menstruation. "
         "Staying hydrated, getting regular sleep, and reducing stress can help prevent them."
     ),
+}
+
+
+# ---------- TF-IDF Intent Corpus ----------
+# Maps multiple phrasings → intent key for cosine similarity matching
+INTENT_CORPUS = {
+    "next_period": [
+        "when is my next period",
+        "next cycle date",
+        "when will i get my period",
+        "predict my period",
+        "period date prediction",
+        "when does my next cycle start",
+        "expected period date",
+        "how many days until my period",
+    ],
+    "regularity": [
+        "is my cycle regular",
+        "am i regular",
+        "is my period irregular",
+        "cycle regularity check",
+        "how regular is my cycle",
+        "do i have a regular period",
+        "irregular cycle check",
+    ],
+    "confidence": [
+        "how accurate is the prediction",
+        "prediction confidence",
+        "how sure are you",
+        "uncertainty range",
+        "confidence interval",
+        "how reliable is this",
+        "prediction accuracy",
+    ],
+    "average_cycle": [
+        "average cycle length",
+        "mean cycle length",
+        "how long is my cycle",
+        "typical cycle duration",
+        "what is my cycle length",
+        "cycle length average",
+    ],
+    "mood_suggestions": [
+        "how do i feel today",
+        "mood suggestions",
+        "give me advice",
+        "help me feel better",
+        "any tips for me",
+        "what should i do today",
+        "lifestyle suggestions",
+        "health tips",
+    ],
+    "variability": [
+        "cycle variability",
+        "standard deviation of my cycle",
+        "how variable is my cycle",
+        "cycle consistency",
+        "how much does my cycle change",
+    ],
+    "emotional_state": [
+        "what is my emotional state",
+        "classify my mood",
+        "emotional classification",
+        "am i stressed",
+        "how am i feeling emotionally",
+        "emotional health check",
+    ],
 }
