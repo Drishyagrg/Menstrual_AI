@@ -12,6 +12,14 @@ function getCookie(name) {
   return null;
 }
 
+// Fetch CSRF cookie from Django (call once on app load)
+export async function fetchCsrfToken() {
+  await fetch(`${API_BASE}/auth/csrf/`, { credentials: "include" });
+}
+
+// Auto-fetch CSRF cookie on module load
+fetchCsrfToken().catch(() => {});
+
 async function apiFetch(path, options = {}) {
   const url = `${API_BASE}${path}`;
   const headers = {
@@ -63,6 +71,20 @@ export async function getMe() {
 // ---------- Cycles ----------
 export async function getMyCycles() {
   return apiFetch("/cycles/my-cycles/");
+}
+
+export async function saveCycle(cycleData) {
+  return apiFetch("/cycles/add/", {
+    method: "POST",
+    body: JSON.stringify(cycleData),
+  });
+}
+
+export async function deleteCycle(start_date) {
+  return apiFetch("/cycles/delete/", {
+    method: "POST",
+    body: JSON.stringify({ start_date }),
+  });
 }
 
 // ---------- Predictions ----------
