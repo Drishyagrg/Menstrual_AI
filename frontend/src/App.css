@@ -256,3 +256,93 @@ button:active {
   opacity: 0.95;
   margin: 6px 0;
 }
+
+/* ---------- Chatbot ---------- */
+.chatBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 10px;
+  margin: 10px 0 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(200, 120, 160, 0.2);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.chatMsg {
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  max-width: 85%;
+  line-height: 1.45;
+}
+
+.chatUser {
+  align-self: flex-end;
+  background: linear-gradient(135deg, #ff7eb3 0%, #ff758c 100%);
+  color: white;
+}
+
+.chatBot {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(200, 120, 160, 0.25);
+  color: #3b2436;
+}
+
+.chatInput {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(200, 120, 160, 0.35);
+  background: rgba(255, 255, 255, 0.85);
+  color: #2b1f2a;
+  outline: none;
+  flex: 1;
+}
+
+.chatInput:focus {
+  border-color: rgba(200, 70, 130, 0.65);
+  box-shadow: 0 0 0 4px rgba(255, 120, 180, 0.18);
+}
+
+/* ---------- Emotional State ---------- */
+.emotionalEmoji {
+  font-size: 48px;
+  text-align: center;
+  margin: 10px 0;
+}
+
+.confBar {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #ff7eb3, #ff4d6d);
+  transition: width 0.3s ease;
+}
+
+.confTrack {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(200, 120, 160, 0.15);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+/* ---------- Model Comparison ---------- */
+.modelCompare {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.modelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(200, 120, 160, 0.2);
+  background: rgba(255, 255, 255, 0.6);
+  font-size: 14px;
+}
