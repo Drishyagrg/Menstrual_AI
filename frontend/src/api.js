@@ -1,0 +1,98 @@
+/**
+ * API Service — connects React frontend to Django backend.
+ * All API calls go through this module.
+ */
+
+const API_BASE = "http://localhost:8000";
+
+function getCookie(name) {
+  const value = `; ${document.cookie}`;
+  const parts = value.split(`; ${name}=`);
+  if (parts.length === 2) return parts.pop().split(";").shift();
+  return null;
+}
+
+async function apiFetch(path, options = {}) {
+  const url = `${API_BASE}${path}`;
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+
+  const csrfToken = getCookie("csrftoken");
+  if (csrfToken) {
+    headers["X-CSRFToken"] = csrfToken;
+  }
+
+  const res = await fetch(url, {
+    credentials: "include",
+    ...options,
+    headers,
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || `API error ${res.status}`);
+  }
+  return data;
+}
+
+// ---------- Auth ----------
+export async function register(username, email, password, extra = {}) {
+  return apiFetch("/auth/register/", {
+    method: "POST",
+    body: JSON.stringify({ username, email, password, ...extra }),
+  });
+}
+
+export async function login(username, password) {
+  return apiFetch("/auth/login/", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function logout() {
+  return apiFetch("/auth/logout/", { method: "POST" });
+}
+
+export async function getMe() {
+  return apiFetch("/auth/me/");
+}
+
+// ---------- Cycles ----------
+export async function getMyCycles() {
+  return apiFetch("/cycles/my-cycles/");
+}
+
+// ---------- Predictions ----------
+export async function getPredictionSummary() {
+  return apiFetch("/predictions/summary/");
+}
+
+// ---------- Daily Log ----------
+export async function saveDailyLog(logData) {
+  return apiFetch("/predictions/daily-log/", {
+    method: "POST",
+    body: JSON.stringify(logData),
+  });
+}
+
+export async function getDailyLogs() {
+  return apiFetch("/predictions/daily-log/");
+}
+
+// ---------- Emotional State ----------
+export async function getEmotionalState() {
+  return apiFetch("/predictions/emotional-state/");
+}
+
+// ---------- Reminders ----------
+export async function getReminderStatus() {
+  return apiFetch("/reminders/status/");
+}
+
+// ---------- Chatbot ----------
+export async function sendChatMessage(message) {
+  return apiFetch(`/chatbot/chat/?message=${encodeURIComponent(message)}`);
+}
