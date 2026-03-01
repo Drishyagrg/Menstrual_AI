@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
+import {
+  sendChatMessage,
+  getEmotionalState,
+  getPredictionSummary,
+  saveCycle,
+  deleteCycle,
+  getMyCycles,
+  saveDailyLog as apiSaveDailyLog,
+  getDailyLogs,
+} from "./api";
+import { useAuth } from "./context/AuthContext";
+import "./pages/Auth.css";
 
 const LS_KEY = "periodTracker_v3";
 
@@ -36,6 +48,8 @@ function stdDev(nums) {
 const SYMPTOMS = ["Cramps", "Headache", "Bloating", "Acne", "Mood swings", "Fatigue"];
 
 export default function App() {
+  const { user, logoutUser } = useAuth();
+
   // settings
   const [cycleLength, setCycleLength] = useState(28);
   const [periodLength, setPeriodLength] = useState(5);
@@ -49,7 +63,7 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState([]);
 
   // UI tab
-  const [tab, setTab] = useState("Log"); // Log | Insights | Recommendations
+  const [tab, setTab] = useState("Log"); // Log | Insights | Recommendations | Chatbot | Emotional
 
   // Daily form state
   const todayISO = toISODate(new Date());
@@ -60,7 +74,61 @@ export default function App() {
   const [activityMins, setActivityMins] = useState(30);
   const [notes, setNotes] = useState("");
 
+  // Chatbot state (NEW — upgraded to NLP backend)
+  const [chatInput, setChatInput] = useState("");
+  const [chatHistory, setChatHistory] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
+
+  // Emotional state classification (NEW)
+  const [emotionalState, setEmotionalState] = useState(null);
+  const [emotionalLoading, setEmotionalLoading] = useState(false);
+
+  // Backend prediction (NEW — ensemble model comparison)
+  const [backendPrediction, setBackendPrediction] = useState(null);
+  const [predictionLoading, setPredictionLoading] = useState(false);
+
   // ---------- load / save ----------
+  // Hydrate from backend DB on mount (logged-in user)
+  useEffect(() => {
+    async function hydrateFromBackend() {
+      try {
+        const cyclesRes = await getMyCycles();
+        if (cyclesRes.cycles && cyclesRes.cycles.length > 0) {
+          const starts = cyclesRes.cycles.map((c) => c.start_date);
+          setPeriodStarts((prev) => {
+            const merged = new Set([...prev, ...starts]);
+            return Array.from(merged);
+          });
+        }
+      } catch (err) {
+        console.log("Could not load cycles from backend:", err);
+      }
+
+      try {
+        const logsRes = await getDailyLogs();
+        if (logsRes.daily_logs && logsRes.daily_logs.length > 0) {
+          const backendLogs = logsRes.daily_logs.map((l) => ({
+            date: l.date,
+            symptoms: Array.isArray(l.symptoms) ? l.symptoms : [],
+            stress: l.energy ? 10 - l.energy : 5,
+            sleepHours: 7,
+            activityMins: 30,
+            notes: l.notes || "",
+          }));
+          setDailyLogs((prev) => {
+            const existingDates = new Set(prev.map((p) => p.date));
+            const newLogs = backendLogs.filter((l) => !existingDates.has(l.date));
+            return [...prev, ...newLogs];
+          });
+        }
+      } catch (err) {
+        console.log("Could not load daily logs from backend:", err);
+      }
+    }
+
+    hydrateFromBackend();
+  }, []);
+
   useEffect(() => {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return;
@@ -83,12 +151,27 @@ export default function App() {
   }, [cycleLength, periodLength, periodStarts, dailyLogs]);
 
   // ---------- period logging ----------
-  function addPeriodStart() {
+  async function addPeriodStart() {
     if (!newStart) return;
+    // Save to backend DB
+    try {
+      await saveCycle({
+        start_date: newStart,
+        period_length: periodLength,
+      });
+    } catch (err) {
+      console.error("Failed to save cycle to backend:", err);
+    }
     setPeriodStarts((prev) => Array.from(new Set([...prev, newStart])));
   }
 
-  function removeStart(date) {
+  async function removeStart(date) {
+    // Delete from backend DB
+    try {
+      await deleteCycle(date);
+    } catch (err) {
+      console.error("Failed to delete cycle from backend:", err);
+    }
     setPeriodStarts((prev) => prev.filter((d) => d !== date));
   }
 
@@ -170,7 +253,7 @@ export default function App() {
     );
   }
 
-  function saveDailyLog() {
+  async function saveDailyLog() {
     if (!logDate) return;
     const entry = {
       date: logDate,
@@ -180,6 +263,22 @@ export default function App() {
       activityMins: Number(activityMins),
       notes: notes.trim(),
     };
+
+    // Save to backend DB
+    try {
+      // Map frontend fields to backend DailyLog model fields
+      const moodMap = { 0: "happy", 1: "happy", 2: "happy", 3: "neutral", 4: "neutral", 5: "neutral", 6: "low", 7: "irritable", 8: "irritable", 9: "sad", 10: "sad" };
+      await apiSaveDailyLog({
+        log_date: logDate,
+        mood: moodMap[Math.round(Number(stress))] || "neutral",
+        energy: Math.max(1, Math.min(10, 10 - Number(stress))),
+        intensity: selectedSymptoms.length > 0 ? Math.min(10, selectedSymptoms.length * 2) : 0,
+        symptoms: selectedSymptoms,
+        notes: notes.trim(),
+      });
+    } catch (err) {
+      console.error("Failed to save daily log to backend:", err);
+    }
 
     setDailyLogs((prev) => {
       const filtered = prev.filter((l) => l.date !== logDate);
@@ -299,11 +398,67 @@ export default function App() {
     setDailyLogs([]);
     setCycleLength(28);
     setPeriodLength(5);
+    setChatHistory([]);
+    setEmotionalState(null);
+    setBackendPrediction(null);
     localStorage.removeItem(LS_KEY);
+  }
+
+  // ---------- Chatbot (NLP via backend) ----------
+  async function handleChatSend() {
+    if (!chatInput.trim()) return;
+    const userMsg = chatInput.trim();
+    setChatHistory((prev) => [...prev, { role: "user", text: userMsg }]);
+    setChatInput("");
+    setChatLoading(true);
+
+    try {
+      const data = await sendChatMessage(userMsg);
+      setChatHistory((prev) => [...prev, { role: "bot", text: data.reply }]);
+    } catch (err) {
+      setChatHistory((prev) => [
+        ...prev,
+        { role: "bot", text: `(Offline) ${err.message}. Backend may not be running.` },
+      ]);
+    } finally {
+      setChatLoading(false);
+    }
+  }
+
+  // ---------- Emotional State Classification ----------
+  async function fetchEmotionalState() {
+    setEmotionalLoading(true);
+    try {
+      const data = await getEmotionalState();
+      setEmotionalState(data);
+    } catch (err) {
+      setEmotionalState({ error: err.message });
+    } finally {
+      setEmotionalLoading(false);
+    }
+  }
+
+  // ---------- Backend Prediction (Ensemble) ----------
+  async function fetchBackendPrediction() {
+    setPredictionLoading(true);
+    try {
+      const data = await getPredictionSummary();
+      setBackendPrediction(data);
+    } catch (err) {
+      setBackendPrediction({ error: err.message });
+    } finally {
+      setPredictionLoading(false);
+    }
   }
 
   return (
     <div className="wrap">
+      {/* User bar */}
+      <div className="user-bar">
+        <span className="user-bar-info">🌸 Signed in as <b>{user?.username}</b></span>
+        <button className="user-bar-logout" onClick={logoutUser}>Sign Out</button>
+      </div>
+
       <header className="header">
         <h1>Period Tracker</h1>
         <p className="sub">Track → understand patterns → get gentle lifestyle support</p>
@@ -311,7 +466,7 @@ export default function App() {
 
       {/* simple tabs */}
       <div className="tabs">
-        {["Log", "Insights", "Recommendations"].map((t) => (
+        {["Log", "Insights", "Recommendations", "Chatbot", "Emotional"].map((t) => (
           <button
             key={t}
             className={`tabBtn ${tab === t ? "tabActive" : ""}`}
@@ -536,6 +691,161 @@ export default function App() {
 
             <p className="tiny">
               Not medical advice. If symptoms are severe or worsening, consider professional support.
+            </p>
+          </section>
+
+          {/* Backend Ensemble Prediction (NEW) */}
+          <section className="card">
+            <h2>ML Model Comparison</h2>
+            <p className="hint">
+              Predictions from the backend ensemble (Ridge + Random Forest + SVR + EWMA).
+            </p>
+            <button onClick={fetchBackendPrediction} disabled={predictionLoading}>
+              {predictionLoading ? "Loading..." : "Get Ensemble Prediction"}
+            </button>
+
+            {backendPrediction && !backendPrediction.error && (
+              <div style={{ marginTop: 12 }}>
+                <div className="pred">
+                  <div>
+                    <div className="label">Predicted Cycle Length</div>
+                    <div className="value">{backendPrediction.predicted_cycle_length} days</div>
+                  </div>
+                  <div>
+                    <div className="label">Next Period Date</div>
+                    <div className="value">{backendPrediction.predicted_next_date}</div>
+                  </div>
+                </div>
+
+                {backendPrediction.individual_predictions && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="label">Individual Model Predictions:</div>
+                    {Object.entries(backendPrediction.individual_predictions).map(([name, val]) => (
+                      <div key={name} className="item" style={{ marginTop: 4 }}>
+                        <span>{name}</span>
+                        <b>{typeof val === "number" ? val.toFixed(2) : val} days</b>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {backendPrediction.model_comparison && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="label">MAE / RMSE Comparison:</div>
+                    {Object.entries(backendPrediction.model_comparison).map(([name, m]) => (
+                      <div key={name} className="item" style={{ marginTop: 4 }}>
+                        <span>{name}</span>
+                        <span>MAE: {m.mae} | RMSE: {m.rmse}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {backendPrediction?.error && (
+              <p className="hint" style={{ color: "#ff4d6d" }}>{backendPrediction.error}</p>
+            )}
+          </section>
+        </main>
+      )}
+
+      {tab === "Chatbot" && (
+        <main className="grid">
+          <section className="card" style={{ gridColumn: "1 / -1" }}>
+            <h2>Health Chatbot (NLP-powered)</h2>
+            <p className="hint">
+              Ask about your cycle, predictions, symptoms, or emotional state.
+              Uses TF-IDF + Cosine Similarity for natural language understanding.
+            </p>
+
+            <div className="chatBox">
+              {chatHistory.length === 0 && (
+                <p className="hint">Try: "When is my next period?", "Is my cycle regular?", "What is my emotional state?"</p>
+              )}
+              {chatHistory.map((msg, idx) => (
+                <div key={idx} className={`chatMsg ${msg.role === "user" ? "chatUser" : "chatBot"}`}>
+                  <b>{msg.role === "user" ? "You" : "Bot"}:</b> {msg.text}
+                </div>
+              ))}
+              {chatLoading && <div className="chatMsg chatBot"><b>Bot:</b> Thinking...</div>}
+            </div>
+
+            <div className="row2" style={{ marginTop: 10 }}>
+              <input
+                type="text"
+                className="chatInput"
+                placeholder="Ask me anything..."
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleChatSend()}
+                style={{ flex: 1, width: "auto" }}
+              />
+              <button onClick={handleChatSend} disabled={chatLoading}>Send</button>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {tab === "Emotional" && (
+        <main className="grid">
+          <section className="card">
+            <h2>Emotional State Classification</h2>
+            <p className="hint">
+              Uses Logistic Regression to classify your emotional state as
+              <b> stable</b>, <b>irritable</b>, or <b>anxious</b> based on your latest daily log.
+            </p>
+
+            <button onClick={fetchEmotionalState} disabled={emotionalLoading}>
+              {emotionalLoading ? "Classifying..." : "Classify My Emotional State"}
+            </button>
+
+            {emotionalState && !emotionalState.error && (
+              <div style={{ marginTop: 14 }}>
+                <div className="pred">
+                  <div>
+                    <div className="label">Predicted State</div>
+                    <div className="value" style={{ fontSize: 22 }}>
+                      {emotionalState.predicted_state === "stable" && "😊 "}
+                      {emotionalState.predicted_state === "irritable" && "😤 "}
+                      {emotionalState.predicted_state === "anxious" && "😰 "}
+                      {emotionalState.predicted_state}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="label">Log Date</div>
+                    <div className="value">{emotionalState.log_date}</div>
+                  </div>
+                </div>
+
+                {emotionalState.confidence && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="label">Confidence Scores:</div>
+                    {Object.entries(emotionalState.confidence).map(([state, score]) => (
+                      <div key={state} className="item" style={{ marginTop: 4 }}>
+                        <span>{state}</span>
+                        <b>{(score * 100).toFixed(1)}%</b>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {emotionalState.inputs && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="label">Input Features:</div>
+                    <div className="item" style={{ marginTop: 4 }}><span>Mood Score</span><b>{emotionalState.inputs.mood_score}</b></div>
+                    <div className="item" style={{ marginTop: 4 }}><span>Energy Level</span><b>{emotionalState.inputs.energy_level}</b></div>
+                    <div className="item" style={{ marginTop: 4 }}><span>Symptom Intensity</span><b>{emotionalState.inputs.symptom_intensity}</b></div>
+                    <div className="item" style={{ marginTop: 4 }}><span>Cycle Day</span><b>{emotionalState.inputs.cycle_day}</b></div>
+                  </div>
+                )}
+              </div>
+            )}
+            {emotionalState?.error && (
+              <p className="hint" style={{ color: "#ff4d6d" }}>{emotionalState.error}</p>
+            )}
+
+            <p className="tiny" style={{ marginTop: 14 }}>
+              Classification model: Logistic Regression (multinomial). Log a daily check-in first to get your classification.
             </p>
           </section>
         </main>
