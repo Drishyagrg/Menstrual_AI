@@ -120,3 +120,32 @@ class ChatMessage(models.Model):
 
     def __str__(self):
         return f"Chat with {self.user.user.username} at {self.timestamp}"
+
+
+class EmotionalState(models.Model):
+    """
+    Emotional State Classification — NEW.
+    Stores Logistic Regression predictions for emotional state.
+    Inputs: mood_score, energy_level, symptom_intensity, cycle_day
+    Output: stable | irritable | anxious
+    """
+    user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="emotional_states")
+    log_date = models.DateField(default=date.today)
+    mood_score = models.IntegerField()
+    energy_level = models.IntegerField()
+    symptom_intensity = models.IntegerField()
+    cycle_day = models.IntegerField()
+    predicted_state = models.CharField(max_length=20, choices=[
+        ("stable", "Stable"),
+        ("irritable", "Irritable"),
+        ("anxious", "Anxious"),
+    ])
+    confidence = models.FloatField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-log_date"]
+        unique_together = ("user", "log_date")
+
+    def __str__(self):
+        return f"{self.user.user.username} emotional state: {self.predicted_state} on {self.log_date}"
