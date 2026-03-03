@@ -124,23 +124,24 @@ class ChatMessage(models.Model):
 
 class EmotionalState(models.Model):
     """
-    Emotional State Classification — NEW.
-    Stores Logistic Regression predictions for emotional state.
-    Inputs: mood_score, energy_level, symptom_intensity, cycle_day
-    Output: stable | irritable | anxious
+    Emotional State Classification — Rule-Based (no ML).
+    Stores classification results from the pure rule-based engine.
+    Input: cycle_day + user-selected emotions
+    Output: state + subtype + suggestion
     """
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="emotional_states")
     log_date = models.DateField(default=date.today)
-    mood_score = models.IntegerField()
-    energy_level = models.IntegerField()
-    symptom_intensity = models.IntegerField()
     cycle_day = models.IntegerField()
-    predicted_state = models.CharField(max_length=20, choices=[
-        ("stable", "Stable"),
-        ("irritable", "Irritable"),
-        ("anxious", "Anxious"),
-    ])
-    confidence = models.FloatField(null=True, blank=True)
+    selected_emotions = models.JSONField(default=list, blank=True)
+    predicted_state = models.CharField(max_length=20)
+    subtype = models.CharField(max_length=50, blank=True, default="")
+    confidence_level = models.CharField(max_length=10, choices=[
+        ("high", "High"),
+        ("medium", "Medium"),
+        ("low", "Low"),
+    ], default="low")
+    suggestion = models.TextField(blank=True, default="")
+    note = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

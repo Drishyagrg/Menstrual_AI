@@ -38,6 +38,12 @@ async function apiFetch(path, options = {}) {
     headers,
   });
 
+  // Handle non-JSON responses (e.g. HTML error pages)
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    throw new Error(`Unexpected response (${res.status}). Please log in again.`);
+  }
+
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data.error || `API error ${res.status}`);
@@ -107,6 +113,13 @@ export async function getDailyLogs() {
 // ---------- Emotional State ----------
 export async function getEmotionalState() {
   return apiFetch("/predictions/emotional-state/");
+}
+
+export async function postEmotionalState(emotions, cycleDay, note = "") {
+  return apiFetch("/predictions/emotional-state/", {
+    method: "POST",
+    body: JSON.stringify({ emotions, cycle_day: cycleDay, note }),
+  });
 }
 
 // ---------- Reminders ----------

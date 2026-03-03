@@ -2,9 +2,15 @@ import json
 from django.http import JsonResponse
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.views.decorators.csrf import csrf_exempt
-from django.contrib.auth.decorators import login_required
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from core.decorators import api_login_required
 from .models import UserProfile
+
+
+@ensure_csrf_cookie
+def csrf_view(request):
+    """GET: Set the CSRF cookie so the frontend can read it."""
+    return JsonResponse({"detail": "CSRF cookie set"})
 
 
 @csrf_exempt
@@ -54,14 +60,14 @@ def login_view(request):
     return JsonResponse({"status": "logged_in", "user_id": user.id, "username": user.username})
 
 
-@login_required
+@api_login_required
 def logout_view(request):
     """POST: End session."""
     logout(request)
     return JsonResponse({"status": "logged_out"})
 
 
-@login_required
+@api_login_required
 def me_view(request):
     """GET: Return current user profile info."""
     profile = request.user.userprofile

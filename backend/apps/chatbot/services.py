@@ -158,14 +158,19 @@ def chatbot_response(message, user):
 
     # 7. Emotional state classification
     if intent == "emotional_state":
-        from apps.ml_engine.emotional_state import classify_emotional_state
+        from apps.ml_engine.emotional_state import EmotionalStateClassifier
         from apps.cycles.models import DailyLog
         latest_log = DailyLog.objects.filter(user=user.userprofile).order_by("-log_date").first()
         if latest_log:
-            state = classify_emotional_state(latest_log, cycles)
+            # Compute cycle day
+            cycle_day = 14
+            if cycles:
+                cycle_day = max(1, min((latest_log.log_date - cycles[-1].start_date).days, 35))
+            mood = latest_log.mood or "neutral"
+            result = EmotionalStateClassifier.classify(cycle_day, [mood])
             return (
-                f"Based on your latest log, your emotional state is classified as: **{state}**. "
-                "This is inferred from your mood, energy, symptom intensity, and cycle phase."
+                f"Based on your latest log, your emotional state is: **{result['state']}** "
+                f"({result['subtype']}). {result['suggestion']}"
             )
         return "I need at least one daily log to classify your emotional state. Please log today's check-in."
 

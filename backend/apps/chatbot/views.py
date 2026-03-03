@@ -1,9 +1,9 @@
 from django.http import JsonResponse
-from django.contrib.auth.decorators import login_required
+from core.decorators import api_login_required
 from .services import chatbot_response, save_chat_message
 
 
-@login_required
+@api_login_required
 def chat(request):
     """
     Chatbot endpoint — Section 4.10.

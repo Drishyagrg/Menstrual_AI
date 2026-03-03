@@ -3,8 +3,8 @@ import numpy as np
 from datetime import timedelta
 
 from django.http import JsonResponse
-from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_exempt
+from core.decorators import api_login_required
 
 from apps.cycles.models import CycleRecord, DailyLog, Prediction, ModelMetrics, Reminder
 from apps.cycles.services import (
@@ -22,7 +22,7 @@ from apps.ml_engine.regression import (
 from apps.ml_engine.evaluation import evaluate_model, evaluate_all_models
 
 
-@login_required
+@api_login_required
 def prediction_summary(request):
     """
     Full prediction pipeline — Section 4 System Workflow (Upgraded):
@@ -151,10 +151,16 @@ def _generate_reminders(user_profile, prediction, predicted_date):
         )
 
 
-@login_required
+@api_login_required
 @csrf_exempt
 def daily_log(request):
-    """POST/GET daily symptom + lifestyle log."""
+    """POST/GET daily symptom + lifestyle log.
+    POST now also triggers emotional state classification and email suggestion.
+    """
+    from apps.ml_engine.emotional_state import EmotionalStateClassifier
+    from apps.cycles.models import EmotionalState
+    from apps.reminders.services import send_suggestion_email
+
     user = request.user.userprofile
 
     if request.method == "POST":
@@ -170,7 +176,70 @@ def daily_log(request):
                 "notes": data.get("notes", ""),
             }
         )
-        return JsonResponse({"status": "success", "created": created})
+
+        # --- Auto-classify emotional state from mood ---
+        cycles = list(CycleRecord.objects.filter(user=user).order_by("start_date"))
+        cycle_day = 14  # default mid-cycle
+        if cycles:
+            from datetime import date
+            last_start = cycles[-1].start_date
+            cycle_day = max(1, min((date.today() - last_start).days, 35))
+
+        mood = data.get("mood", "neutral")
+        mapped_emotions = [mood]
+        stress = data.get("energy", 5)
+        # If stress/energy is very low, add "tired" to emotions
+        if stress is not None and int(stress) <= 3:
+            mapped_emotions.append("tired")
+        # If intensity is high, add relevant emotion
+        intensity = data.get("intensity", 0)
+        if intensity and int(intensity) >= 6:
+            mapped_emotions.append("stressed")
+
+        result = EmotionalStateClassifier.classify(
+            cycle_day=cycle_day,
+            selected_emotions=mapped_emotions,
+        )
+
+        # Save emotional state to DB
+        EmotionalState.objects.update_or_create(
+            user=user,
+            log_date=log.log_date,
+            defaults={
+                "cycle_day": cycle_day,
+                "selected_emotions": mapped_emotions,
+                "predicted_state": result["state"],
+                "subtype": result.get("subtype", ""),
+                "confidence_level": result.get("confidence", "low"),
+                "suggestion": result.get("suggestion", ""),
+                "note": data.get("notes", ""),
+            },
+        )
+
+        # Send suggestion email via Gmail
+        try:
+            send_suggestion_email(
+                user=request.user,
+                emotional_state=result["state"],
+                suggestion=result.get("suggestion", ""),
+                phase=EmotionalStateClassifier.get_phase(cycle_day),
+                cycle_day=cycle_day,
+            )
+        except Exception as e:
+            # Don't fail the log save if email fails
+            import logging
+            logging.getLogger(__name__).warning(f"Email send failed: {e}")
+
+        return JsonResponse({
+            "status": "success",
+            "created": created,
+            "emotional_state": {
+                "classification": result,
+                "cycle_day": cycle_day,
+                "phase": EmotionalStateClassifier.get_phase(cycle_day),
+                "selected_emotions": mapped_emotions,
+            },
+        })
 
     elif request.method == "GET":
         logs = DailyLog.objects.filter(user=user).order_by("-log_date")
@@ -190,54 +259,98 @@ def daily_log(request):
     return JsonResponse({"error": "Method not allowed"}, status=405)
 
 
-@login_required
+@api_login_required
+@csrf_exempt
 def emotional_state_view(request):
     """
-    GET: Classify emotional state from latest daily log.
-    Uses Logistic Regression model (or rule-based fallback).
+    POST: Classify emotional state using pure rule-based classifier.
+    GET:  Classify from latest daily log (backward-compatible).
+    No ML, no training — works immediately for every user.
     """
-    from apps.ml_engine.emotional_state import classify_with_confidence, MOOD_SCORES
+    from apps.ml_engine.emotional_state import EmotionalStateClassifier
     from apps.cycles.models import EmotionalState
 
     user = request.user.userprofile
     cycles = list(CycleRecord.objects.filter(user=user).order_by("start_date"))
 
+    # Compute cycle day from latest cycle
+    cycle_day = 14  # default mid-cycle
+    if cycles:
+        from datetime import date
+        last_start = cycles[-1].start_date
+        cycle_day = max(1, min((date.today() - last_start).days, 35))
+
+    if request.method == "POST":
+        # New flow: user selects emotions directly
+        data = json.loads(request.body)
+        selected_emotions = data.get("emotions", [])
+        custom_note = data.get("note", "")
+        req_cycle_day = data.get("cycle_day", cycle_day)
+
+        result = EmotionalStateClassifier.classify(
+            cycle_day=req_cycle_day,
+            selected_emotions=selected_emotions,
+            custom_note=custom_note,
+        )
+
+        # Save to DB
+        EmotionalState.objects.update_or_create(
+            user=user,
+            log_date=data.get("log_date", None) or __import__("datetime").date.today(),
+            defaults={
+                "cycle_day": req_cycle_day,
+                "selected_emotions": selected_emotions,
+                "predicted_state": result["state"],
+                "subtype": result.get("subtype", ""),
+                "confidence_level": result.get("confidence", "low"),
+                "suggestion": result.get("suggestion", ""),
+                "note": custom_note,
+            },
+        )
+
+        return JsonResponse({
+            "classification": result,
+            "cycle_day": req_cycle_day,
+            "phase": EmotionalStateClassifier.get_phase(req_cycle_day),
+            "selected_emotions": selected_emotions,
+        })
+
+    # GET: backward-compatible — classify from latest daily log
     latest_log = DailyLog.objects.filter(user=user).order_by("-log_date").first()
     if not latest_log:
-        return JsonResponse({"error": "No daily log found. Please log today's check-in."}, status=400)
+        return JsonResponse(
+            {"error": "No daily log found. Please log today's check-in or POST emotions directly."},
+            status=400,
+        )
 
-    state, confidence = classify_with_confidence(latest_log, cycles)
+    # Map old mood field to emotion list for rule-based classifier
+    mood = latest_log.mood or "neutral"
+    mapped_emotions = [mood]  # e.g. ["happy"], ["sad"], ["irritable"]
 
-    # Compute cycle day for saving
-    cycle_day = 14
-    if cycles:
-        last_start = cycles[-1].start_date
-        cycle_day = max(1, min((latest_log.log_date - last_start).days, 45))
-
-    mood_score = MOOD_SCORES.get(latest_log.mood or "neutral", 3)
+    result = EmotionalStateClassifier.classify(
+        cycle_day=cycle_day,
+        selected_emotions=mapped_emotions,
+    )
 
     # Save to DB
     EmotionalState.objects.update_or_create(
         user=user,
         log_date=latest_log.log_date,
         defaults={
-            "mood_score": mood_score,
-            "energy_level": latest_log.energy or 5,
-            "symptom_intensity": latest_log.intensity or 0,
             "cycle_day": cycle_day,
-            "predicted_state": state,
-            "confidence": max(confidence.values()),
-        }
+            "selected_emotions": mapped_emotions,
+            "predicted_state": result["state"],
+            "subtype": result.get("subtype", ""),
+            "confidence_level": result.get("confidence", "low"),
+            "suggestion": result.get("suggestion", ""),
+            "note": "",
+        },
     )
 
     return JsonResponse({
         "log_date": str(latest_log.log_date),
-        "predicted_state": state,
-        "confidence": confidence,
-        "inputs": {
-            "mood_score": mood_score,
-            "energy_level": latest_log.energy,
-            "symptom_intensity": latest_log.intensity,
-            "cycle_day": cycle_day,
-        },
+        "classification": result,
+        "cycle_day": cycle_day,
+        "phase": EmotionalStateClassifier.get_phase(cycle_day),
+        "selected_emotions": mapped_emotions,
     })

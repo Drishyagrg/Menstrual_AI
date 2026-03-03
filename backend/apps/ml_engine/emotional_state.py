@@ -1,175 +1,240 @@
 """
-Emotional State Classification — Logistic Regression.
-New ML feature that classifies emotional state based on daily logs.
+Emotional State Classification — Pure Rule-Based.
 
-Inputs:  mood_score, energy_level, symptom_intensity, cycle_day
-Outputs: stable | irritable | anxious
-
-Uses a pre-defined rule-based fallback when no trained model is available.
-When a trained model is loaded, it uses Logistic Regression for classification.
+NO TRAINING, NO SAVED MODELS, NO PRETRAINED DATA.
+Uses cycle phase + selected emotions to classify.
+This matches our "small data learning" thesis:
+  - ML is reserved for cycle prediction (where we train on each user's OWN data)
+  - Emotions use transparent rules (works immediately for every user, zero cold-start)
 """
-import os
-import numpy as np
-import joblib
-from sklearn.linear_model import LogisticRegression
-from sklearn.preprocessing import StandardScaler
-
-# Path to saved model (will be created by training notebook)
-MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saved_models")
-MODEL_PATH = os.path.join(MODEL_DIR, "emotional_state_model.pkl")
-SCALER_PATH = os.path.join(MODEL_DIR, "emotional_state_scaler.pkl")
-
-# Emotional state labels
-STATES = ["stable", "irritable", "anxious"]
-
-# Mood string → numeric score mapping
-MOOD_SCORES = {
-    "happy": 5,
-    "neutral": 3,
-    "low": 2,
-    "sad": 1,
-    "irritable": 1,
-}
 
 
-def _load_model():
-    """Load trained model and scaler if available."""
-    if os.path.exists(MODEL_PATH) and os.path.exists(SCALER_PATH):
-        model = joblib.load(MODEL_PATH)
-        scaler = joblib.load(SCALER_PATH)
-        return model, scaler
-    return None, None
-
-
-def _rule_based_fallback(mood_score, energy, intensity, cycle_day):
+class EmotionalStateClassifier:
     """
-    Rule-based classification when no trained model is available.
-    Uses simple thresholds derived from domain knowledge.
+    Rule-based classifier that works IMMEDIATELY with zero training data.
+    Cycle phase + selected emotions → classification with suggestion.
     """
-    # Anxious: high intensity + low energy + near period (cycle day > 24)
-    if intensity >= 6 and energy <= 3:
-        return "anxious"
-    if mood_score <= 1 and cycle_day >= 24:
-        return "anxious"
 
-    # Irritable: low mood or irritable mood + moderate symptoms
-    if mood_score <= 2 and intensity >= 4:
-        return "irritable"
-    if mood_score <= 1:
-        return "irritable"
+    # Cycle phases (based on cycle day)
+    PHASES = {
+        "menstrual": (1, 5),       # Days 1-5
+        "follicular": (6, 13),     # Days 6-13
+        "ovulation": (14, 16),     # Days 14-16
+        "luteal": (17, 35),        # Days 17-35
+    }
 
-    # Stable: everything else
-    return "stable"
+    # Emotion categories that users select from
+    EMOTION_MAPPING = {
+        # Positive emotions
+        "happy": "positive",
+        "calm": "positive",
+        "energetic": "positive",
+        "peaceful": "positive",
+        "content": "positive",
+        # Anxious emotions
+        "anxious": "anxious",
+        "stressed": "anxious",
+        "worried": "anxious",
+        "nervous": "anxious",
+        "panicked": "anxious",
+        # Irritable emotions
+        "irritable": "irritable",
+        "angry": "irritable",
+        "frustrated": "irritable",
+        "annoyed": "irritable",
+        "cranky": "irritable",
+        # Sad emotions
+        "sad": "sad",
+        "down": "sad",
+        "emotional": "sad",
+        "blue": "sad",
+        # Tired emotions
+        "tired": "tired",
+        "exhausted": "tired",
+        "drained": "tired",
+        "sleepy": "tired",
+        "fatigued": "tired",
+    }
 
+    @classmethod
+    def get_phase(cls, cycle_day):
+        """Determine cycle phase from day number."""
+        if cycle_day <= 5:
+            return "menstrual"
+        elif cycle_day <= 13:
+            return "follicular"
+        elif cycle_day <= 16:
+            return "ovulation"
+        else:
+            return "luteal"
 
-def classify_emotional_state(daily_log, cycles=None):
-    """
-    Classify emotional state from a DailyLog instance.
-    Uses trained Logistic Regression model if available,
-    otherwise falls back to rule-based classification.
+    @classmethod
+    def classify(cls, cycle_day, selected_emotions, custom_note=""):
+        """
+        Classify emotional state using pure rules.
 
-    Args:
-        daily_log: DailyLog model instance
-        cycles: list of CycleRecord objects (for computing cycle_day)
+        Args:
+            cycle_day: int (1-35)
+            selected_emotions: list of strings (from EMOTION_MAPPING keys)
+            custom_note: optional text (stored but not used in classification)
 
-    Returns: "stable", "irritable", or "anxious"
-    """
-    # Extract features from daily log
-    mood_str = daily_log.mood or "neutral"
-    mood_score = MOOD_SCORES.get(mood_str, 3)
-    energy = daily_log.energy or 5
-    intensity = daily_log.intensity or 0
+        Returns:
+            dict with state, subtype, confidence, reason, suggestion
+        """
+        phase = cls.get_phase(cycle_day)
 
-    # Compute cycle day (days since last period start)
-    cycle_day = 14  # default to mid-cycle
-    if cycles:
-        sorted_cycles = sorted(cycles, key=lambda c: c.start_date)
-        if sorted_cycles:
-            last_start = sorted_cycles[-1].start_date
-            cycle_day = (daily_log.log_date - last_start).days
-            cycle_day = max(1, min(cycle_day, 45))  # clamp
+        # Count emotion categories
+        counts = {
+            "positive": 0, "anxious": 0, "irritable": 0,
+            "sad": 0, "tired": 0, "other": 0,
+        }
+        for emotion in selected_emotions:
+            category = cls.EMOTION_MAPPING.get(emotion.lower(), "other")
+            counts[category] += 1
 
-    features = np.array([[mood_score, energy, intensity, cycle_day]], dtype=float)
+        # ========== RULE SET ==========
 
-    # Try trained model first
-    model, scaler = _load_model()
-    if model is not None and scaler is not None:
-        features_scaled = scaler.transform(features)
-        prediction = model.predict(features_scaled)
-        return STATES[int(prediction[0])]
+        # RULE 1: Anxious detection
+        if counts["anxious"] > 0:
+            if phase == "luteal":
+                return {
+                    "state": "anxious",
+                    "subtype": "PMS-related anxiety",
+                    "confidence": "high",
+                    "reason": f"Anxiety detected during {phase} phase (common)",
+                    "suggestion": "Try deep breathing, herbal tea, or gentle exercise",
+                }
+            return {
+                "state": "anxious",
+                "subtype": "general anxiety",
+                "confidence": "medium",
+                "reason": "Anxiety detected",
+                "suggestion": "Consider mindfulness or talking to someone",
+            }
 
-    # Fallback to rules
-    return _rule_based_fallback(mood_score, energy, intensity, cycle_day)
+        # RULE 2: Irritable detection
+        if counts["irritable"] > 0:
+            if phase in ["luteal", "menstrual"]:
+                return {
+                    "state": "irritable",
+                    "subtype": "hormonal irritability",
+                    "confidence": "high",
+                    "reason": f"Irritability common during {phase} phase",
+                    "suggestion": "Take breaks when needed, be gentle with yourself",
+                }
+            return {
+                "state": "irritable",
+                "subtype": "general irritability",
+                "confidence": "medium",
+                "reason": "Irritability detected",
+                "suggestion": "Step away and take a few deep breaths",
+            }
 
+        # RULE 3: Sad detection
+        if counts["sad"] > 0:
+            return {
+                "state": "sad",
+                "subtype": "emotional low",
+                "confidence": "medium",
+                "reason": "Sadness detected",
+                "suggestion": "It's okay to feel this way. Be kind to yourself.",
+            }
 
-def classify_with_confidence(daily_log, cycles=None):
-    """
-    Classify emotional state and return confidence probabilities.
-    Returns: (state, confidence_dict)
-    """
-    mood_str = daily_log.mood or "neutral"
-    mood_score = MOOD_SCORES.get(mood_str, 3)
-    energy = daily_log.energy or 5
-    intensity = daily_log.intensity or 0
+        # RULE 4: Tired detection
+        if counts["tired"] > 0:
+            if phase == "menstrual":
+                return {
+                    "state": "tired",
+                    "subtype": "period fatigue",
+                    "confidence": "high",
+                    "reason": "Fatigue common during period",
+                    "suggestion": "Rest is important! Listen to your body.",
+                }
+            return {
+                "state": "tired",
+                "subtype": "low energy",
+                "confidence": "medium",
+                "reason": "Low energy detected",
+                "suggestion": "Ensure adequate sleep and iron-rich foods",
+            }
 
-    cycle_day = 14
-    if cycles:
-        sorted_cycles = sorted(cycles, key=lambda c: c.start_date)
-        if sorted_cycles:
-            last_start = sorted_cycles[-1].start_date
-            cycle_day = (daily_log.log_date - last_start).days
-            cycle_day = max(1, min(cycle_day, 45))
+        # RULE 5: Positive emotions (2+)
+        if counts["positive"] >= 2:
+            return {
+                "state": "positive",
+                "subtype": "good mood",
+                "confidence": "high",
+                "reason": "Multiple positive emotions detected",
+                "suggestion": "Great mood! Perfect time for activities you enjoy!",
+            }
 
-    features = np.array([[mood_score, energy, intensity, cycle_day]], dtype=float)
+        # RULE 6: Phase-based defaults
+        phase_defaults = {
+            "menstrual": {
+                "state": "neutral",
+                "suggestion": "Take it easy during your period. Rest if needed.",
+            },
+            "follicular": {
+                "state": "energetic",
+                "suggestion": "Good time for exercise and starting new projects!",
+            },
+            "ovulation": {
+                "state": "confident",
+                "suggestion": "Great time for socializing and communication!",
+            },
+            "luteal": {
+                "state": "focused",
+                "suggestion": "Good time for organizing and planning.",
+            },
+        }
 
-    model, scaler = _load_model()
-    if model is not None and scaler is not None:
-        features_scaled = scaler.transform(features)
-        prediction = model.predict(features_scaled)
-        probas = model.predict_proba(features_scaled)[0]
-        state = STATES[int(prediction[0])]
-        confidence = {STATES[i]: round(float(probas[i]), 3) for i in range(len(STATES))}
-        return state, confidence
+        default = phase_defaults.get(phase, phase_defaults["follicular"])
+        return {
+            "state": default["state"],
+            "subtype": f"typical {phase} phase",
+            "confidence": "low",
+            "reason": f"Typical {phase} phase pattern",
+            "suggestion": default["suggestion"],
+        }
 
-    # Fallback — no probabilities available
-    state = _rule_based_fallback(mood_score, energy, intensity, cycle_day)
-    return state, {s: (1.0 if s == state else 0.0) for s in STATES}
+    @classmethod
+    def get_insights(cls, user_logs):
+        """
+        Generate insights from user's emotional history.
+        Still rule-based — no ML!
+        """
+        if len(user_logs) < 5:
+            return ["Log more emotions to see patterns!"]
 
+        # Count emotions by phase
+        phase_counts = {
+            "menstrual": {"logs": [], "anxious": 0, "irritable": 0},
+            "follicular": {"logs": [], "anxious": 0, "irritable": 0},
+            "ovulation": {"logs": [], "anxious": 0, "irritable": 0},
+            "luteal": {"logs": [], "anxious": 0, "irritable": 0},
+        }
 
-def train_emotional_model(X, y):
-    """
-    Train Logistic Regression model for emotional state classification.
-    X: numpy array of shape (n_samples, 4) — [mood_score, energy, intensity, cycle_day]
-    y: numpy array of shape (n_samples,) — labels (0=stable, 1=irritable, 2=anxious)
+        for log in user_logs:
+            phase = cls.get_phase(log["cycle_day"])
+            phase_counts[phase]["logs"].append(log)
+            if log.get("classified_state") == "anxious":
+                phase_counts[phase]["anxious"] += 1
+            if log.get("classified_state") == "irritable":
+                phase_counts[phase]["irritable"] += 1
 
-    Saves trained model and scaler to disk.
-    Returns: trained model, scaler, accuracy
-    """
-    from sklearn.model_selection import train_test_split
-    from sklearn.metrics import accuracy_score, classification_report
+        # Generate insights
+        insights = []
+        for phase, data in phase_counts.items():
+            total = len(data["logs"])
+            if total >= 3:
+                anxious_pct = (data["anxious"] / total) * 100
+                irritable_pct = (data["irritable"] / total) * 100
 
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
+                if anxious_pct > 50:
+                    insights.append(f"You often feel anxious during {phase} phase")
+                if irritable_pct > 50:
+                    insights.append(f"You often feel irritable during {phase} phase")
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_scaled, y, test_size=0.2, random_state=42, stratify=y
-    )
-
-    model = LogisticRegression(
-        multi_class="multinomial",
-        solver="lbfgs",
-        max_iter=1000,
-        random_state=42,
-    )
-    model.fit(X_train, y_train)
-
-    y_pred = model.predict(X_test)
-    accuracy = accuracy_score(y_test, y_pred)
-    report = classification_report(y_test, y_pred, target_names=STATES)
-
-    # Save model
-    os.makedirs(MODEL_DIR, exist_ok=True)
-    joblib.dump(model, MODEL_PATH)
-    joblib.dump(scaler, SCALER_PATH)
-
-    return model, scaler, accuracy, report
+        return insights if insights else [
+            "Your emotions are well-balanced across your cycle!"
+        ]

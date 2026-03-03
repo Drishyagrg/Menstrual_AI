@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 import {
   sendChatMessage,
-  getEmotionalState,
   getPredictionSummary,
   saveCycle,
   deleteCycle,
@@ -63,7 +62,7 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState([]);
 
   // UI tab
-  const [tab, setTab] = useState("Log"); // Log | Insights | Recommendations | Chatbot | Emotional
+  const [tab, setTab] = useState("Log"); // Log | Insights | Recommendations | Chatbot
 
   // Daily form state
   const todayISO = toISODate(new Date());
@@ -79,7 +78,7 @@ export default function App() {
   const [chatHistory, setChatHistory] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
 
-  // Emotional state classification (NEW)
+  // Emotional state classification result (from daily log save)
   const [emotionalState, setEmotionalState] = useState(null);
   const [emotionalLoading, setEmotionalLoading] = useState(false);
 
@@ -264,11 +263,11 @@ export default function App() {
       notes: notes.trim(),
     };
 
-    // Save to backend DB
+    // Save to backend DB — response now includes emotional state classification
     try {
       // Map frontend fields to backend DailyLog model fields
       const moodMap = { 0: "happy", 1: "happy", 2: "happy", 3: "neutral", 4: "neutral", 5: "neutral", 6: "low", 7: "irritable", 8: "irritable", 9: "sad", 10: "sad" };
-      await apiSaveDailyLog({
+      const result = await apiSaveDailyLog({
         log_date: logDate,
         mood: moodMap[Math.round(Number(stress))] || "neutral",
         energy: Math.max(1, Math.min(10, 10 - Number(stress))),
@@ -276,6 +275,10 @@ export default function App() {
         symptoms: selectedSymptoms,
         notes: notes.trim(),
       });
+      // Capture emotional state classification from response
+      if (result.emotional_state) {
+        setEmotionalState(result.emotional_state);
+      }
     } catch (err) {
       console.error("Failed to save daily log to backend:", err);
     }
@@ -425,19 +428,6 @@ export default function App() {
     }
   }
 
-  // ---------- Emotional State Classification ----------
-  async function fetchEmotionalState() {
-    setEmotionalLoading(true);
-    try {
-      const data = await getEmotionalState();
-      setEmotionalState(data);
-    } catch (err) {
-      setEmotionalState({ error: err.message });
-    } finally {
-      setEmotionalLoading(false);
-    }
-  }
-
   // ---------- Backend Prediction (Ensemble) ----------
   async function fetchBackendPrediction() {
     setPredictionLoading(true);
@@ -466,7 +456,7 @@ export default function App() {
 
       {/* simple tabs */}
       <div className="tabs">
-        {["Log", "Insights", "Recommendations", "Chatbot", "Emotional"].map((t) => (
+        {["Log", "Insights", "Recommendations", "Chatbot"].map((t) => (
           <button
             key={t}
             className={`tabBtn ${tab === t ? "tabActive" : ""}`}
@@ -565,6 +555,50 @@ export default function App() {
             </label>
 
             <button onClick={saveDailyLog}>Save daily log</button>
+
+            {/* Emotional State Result (auto-classified on save) */}
+            {emotionalState && emotionalState.classification && (
+              <div style={{ marginTop: 14, padding: 12, background: "rgba(255,255,255,0.08)", borderRadius: 10 }}>
+                <div className="label" style={{ marginBottom: 6 }}>Emotional State (auto-detected)</div>
+                <div className="pred">
+                  <div>
+                    <div className="label">State</div>
+                    <div className="value" style={{ fontSize: 20 }}>
+                      {emotionalState.classification.state === "positive" && "😊 "}
+                      {emotionalState.classification.state === "anxious" && "😰 "}
+                      {emotionalState.classification.state === "irritable" && "😤 "}
+                      {emotionalState.classification.state === "sad" && "😢 "}
+                      {emotionalState.classification.state === "tired" && "😴 "}
+                      {emotionalState.classification.state === "neutral" && "😐 "}
+                      {emotionalState.classification.state === "energetic" && "⚡ "}
+                      {emotionalState.classification.state === "confident" && "💪 "}
+                      {emotionalState.classification.state === "focused" && "🎯 "}
+                      {emotionalState.classification.state}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="label">Phase</div>
+                    <div className="value">{emotionalState.phase}</div>
+                  </div>
+                  <div>
+                    <div className="label">Cycle Day</div>
+                    <div className="value">{emotionalState.cycle_day}</div>
+                  </div>
+                </div>
+
+                {emotionalState.classification.suggestion && (
+                  <div className="recCard" style={{ marginTop: 10 }}>
+                    <div className="recTitle">Daily Suggestion</div>
+                    <div className="recWhat">{emotionalState.classification.suggestion}</div>
+                  </div>
+                )}
+
+                <p className="tiny" style={{ marginTop: 8 }}>
+                  A suggestion has been sent to your email.
+                  Confidence: <b>{emotionalState.classification.confidence}</b>
+                </p>
+              </div>
+            )}
 
             <p className="tiny">
               This is not a medical diagnosis tool. It helps with awareness and lifestyle support.
@@ -786,71 +820,6 @@ export default function App() {
         </main>
       )}
 
-      {tab === "Emotional" && (
-        <main className="grid">
-          <section className="card">
-            <h2>Emotional State Classification</h2>
-            <p className="hint">
-              Uses Logistic Regression to classify your emotional state as
-              <b> stable</b>, <b>irritable</b>, or <b>anxious</b> based on your latest daily log.
-            </p>
-
-            <button onClick={fetchEmotionalState} disabled={emotionalLoading}>
-              {emotionalLoading ? "Classifying..." : "Classify My Emotional State"}
-            </button>
-
-            {emotionalState && !emotionalState.error && (
-              <div style={{ marginTop: 14 }}>
-                <div className="pred">
-                  <div>
-                    <div className="label">Predicted State</div>
-                    <div className="value" style={{ fontSize: 22 }}>
-                      {emotionalState.predicted_state === "stable" && "😊 "}
-                      {emotionalState.predicted_state === "irritable" && "😤 "}
-                      {emotionalState.predicted_state === "anxious" && "😰 "}
-                      {emotionalState.predicted_state}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="label">Log Date</div>
-                    <div className="value">{emotionalState.log_date}</div>
-                  </div>
-                </div>
-
-                {emotionalState.confidence && (
-                  <div style={{ marginTop: 12 }}>
-                    <div className="label">Confidence Scores:</div>
-                    {Object.entries(emotionalState.confidence).map(([state, score]) => (
-                      <div key={state} className="item" style={{ marginTop: 4 }}>
-                        <span>{state}</span>
-                        <b>{(score * 100).toFixed(1)}%</b>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {emotionalState.inputs && (
-                  <div style={{ marginTop: 12 }}>
-                    <div className="label">Input Features:</div>
-                    <div className="item" style={{ marginTop: 4 }}><span>Mood Score</span><b>{emotionalState.inputs.mood_score}</b></div>
-                    <div className="item" style={{ marginTop: 4 }}><span>Energy Level</span><b>{emotionalState.inputs.energy_level}</b></div>
-                    <div className="item" style={{ marginTop: 4 }}><span>Symptom Intensity</span><b>{emotionalState.inputs.symptom_intensity}</b></div>
-                    <div className="item" style={{ marginTop: 4 }}><span>Cycle Day</span><b>{emotionalState.inputs.cycle_day}</b></div>
-                  </div>
-                )}
-              </div>
-            )}
-            {emotionalState?.error && (
-              <p className="hint" style={{ color: "#ff4d6d" }}>{emotionalState.error}</p>
-            )}
-
-            <p className="tiny" style={{ marginTop: 14 }}>
-              Classification model: Logistic Regression (multinomial). Log a daily check-in first to get your classification.
-            </p>
-          </section>
-        </main>
-      )}
-
       {/* history stays simple at bottom */}
       <section className="card" style={{ marginTop: 16 }}>
         <h2>Period History</h2>
@@ -870,7 +839,7 @@ export default function App() {
         )}
       </section>
 
-      <footer className="footer">Built with React + Vite</footer>
+      <footer className="footer">Build by Team NPDI</footer>
     </div>
   );
 }
