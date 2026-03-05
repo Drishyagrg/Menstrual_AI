@@ -113,6 +113,8 @@ class ChatMessage(models.Model):
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="chat_messages")
     user_message = models.TextField()
     system_response = models.TextField()
+    intent = models.CharField(max_length=50, blank=True, null=True)  # Detected intent for context memory
+    confidence_score = models.FloatField(null=True, blank=True)
     timestamp = models.DateTimeField(auto_now_add=True)
 
     class Meta:

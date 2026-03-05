@@ -1,8 +1,15 @@
 """
-Chatbot Knowledge Base — Upgraded with TF-IDF + Cosine Similarity.
-Each entry has multiple 'queries' (different phrasings) mapped to one answer.
-The NLP engine vectorizes all queries and finds the closest match.
+Chatbot Knowledge Base — Fully Upgraded.
+- TF-IDF with n-grams (1,3) for phrase-aware matching
+- Expanded INTENT_CORPUS with more phrasings
+- FAQ model for DB-driven knowledge base
+- Topic boundary vocabulary
+- Emergency term detection
 """
+
+# ─────────────────────────────────────────────
+# Static FAQ Knowledge (fallback if DB is empty)
+# ─────────────────────────────────────────────
 
 FAQ_KNOWLEDGE = {
     "normal cycle": (
@@ -33,6 +40,10 @@ FAQ_KNOWLEDGE = {
         "A period can be late due to stress, illness, weight changes, travel, or hormonal factors. "
         "If it's consistently late, consult a healthcare professional."
     ),
+    "missed period": (
+        "A missed period can be caused by stress, hormonal changes, illness, or significant lifestyle shifts. "
+        "If you've missed more than one period, it's advisable to consult a healthcare professional."
+    ),
     "what is ewma": (
         "EWMA stands for Exponentially Weighted Moving Average. "
         "This system uses it to smooth out irregularities in your cycle history "
@@ -60,11 +71,20 @@ FAQ_KNOWLEDGE = {
         "Hormonal headaches often occur before or during menstruation. "
         "Staying hydrated, getting regular sleep, and reducing stress can help prevent them."
     ),
+    "bloating": (
+        "Bloating before or during your period is caused by hormonal shifts that cause your body "
+        "to retain water. Reducing salt intake and staying active can help."
+    ),
+    "spotting": (
+        "Light spotting between periods can be normal, especially around ovulation. "
+        "However, persistent spotting should be discussed with a healthcare provider."
+    ),
 }
 
+# ─────────────────────────────────────────────
+# TF-IDF Intent Corpus (n-gram aware phrasings)
+# ─────────────────────────────────────────────
 
-# ---------- TF-IDF Intent Corpus ----------
-# Maps multiple phrasings → intent key for cosine similarity matching
 INTENT_CORPUS = {
     "next_period": [
         "when is my next period",
@@ -75,6 +95,12 @@ INTENT_CORPUS = {
         "when does my next cycle start",
         "expected period date",
         "how many days until my period",
+        "period date please",
+        "tell me my next period date",
+        "next menstruation date",
+        "when will i menstruate next",
+        "upcoming period",
+        "when period coming",
     ],
     "regularity": [
         "is my cycle regular",
@@ -84,6 +110,9 @@ INTENT_CORPUS = {
         "how regular is my cycle",
         "do i have a regular period",
         "irregular cycle check",
+        "is my period normal",
+        "check my cycle regularity",
+        "am i having irregular periods",
     ],
     "confidence": [
         "how accurate is the prediction",
@@ -94,12 +123,14 @@ INTENT_CORPUS = {
         "how reliable is this",
         "prediction accuracy",
         "confidence range",
-        "confidence range?",
         "range of prediction",
         "prediction range",
         "how certain is the date",
         "accuracy of prediction",
         "how confident are you",
+        "how trustworthy is the prediction",
+        "is the prediction reliable",
+        "prediction error range",
     ],
     "average_cycle": [
         "average cycle length",
@@ -108,6 +139,8 @@ INTENT_CORPUS = {
         "typical cycle duration",
         "what is my cycle length",
         "cycle length average",
+        "what is the average of my cycles",
+        "my usual cycle length",
     ],
     "mood_suggestions": [
         "how do i feel today",
@@ -118,6 +151,10 @@ INTENT_CORPUS = {
         "what should i do today",
         "lifestyle suggestions",
         "health tips",
+        "self care tips",
+        "what can i do for my mood",
+        "tips for today",
+        "recommendations for today",
     ],
     "variability": [
         "cycle variability",
@@ -125,6 +162,8 @@ INTENT_CORPUS = {
         "how variable is my cycle",
         "cycle consistency",
         "how much does my cycle change",
+        "is my cycle consistent",
+        "how stable is my cycle",
     ],
     "emotional_state": [
         "what is my emotional state",
@@ -133,6 +172,11 @@ INTENT_CORPUS = {
         "am i stressed",
         "how am i feeling emotionally",
         "emotional health check",
+        "check my emotions",
+        "what emotion am i in",
+        "am i anxious",
+        "am i irritable",
+        "emotional status",
     ],
     "greeting": [
         "hi",
@@ -144,6 +188,8 @@ INTENT_CORPUS = {
         "howdy",
         "hi there",
         "hey there",
+        "good afternoon",
+        "hiya",
     ],
     "pms_check": [
         "do i have pms",
@@ -154,6 +200,9 @@ INTENT_CORPUS = {
         "am i getting pms",
         "premenstrual syndrome",
         "pms check",
+        "pre period symptoms",
+        "am i in premenstrual phase",
+        "pre menstrual check",
     ],
     "thanks": [
         "thank you",
@@ -164,5 +213,53 @@ INTENT_CORPUS = {
         "thx",
         "ty",
         "appreciated",
+        "great thanks",
+        "thanks for that",
+    ],
+    "logged_cycles": [
+        "how many cycles have i logged",
+        "total cycles recorded",
+        "how much data do you have",
+        "cycles in my history",
+        "how many records do i have",
+        "my cycle history count",
     ],
 }
+
+# ─────────────────────────────────────────────
+# Topic Boundary Vocabulary
+# Only respond if message relates to these terms
+# ─────────────────────────────────────────────
+
+MEDICAL_TERMS = [
+    "period", "cycle", "menstrual", "menstruation", "pms", "ovulation",
+    "cramps", "hormones", "bleeding", "late period", "missed period",
+    "spotting", "flow", "dysmenorrhea", "estrogen", "progesterone",
+    "prediction", "predict", "variability", "confidence", "regularity",
+    "mood", "emotional", "fatigue", "headache", "bloating", "symptom",
+    "health", "tip", "advice", "ewma", "average", "cycle length",
+    "tracking", "log", "daily", "phase", "follicular", "luteal",
+    "hi", "hello", "hey", "thanks", "thank",
+]
+
+# ─────────────────────────────────────────────
+# Emergency Detection Terms
+# Trigger immediate medical advice response
+# ─────────────────────────────────────────────
+
+EMERGENCY_TERMS = [
+    "severe pain",
+    "heavy bleeding",
+    "fainting",
+    "blood clots",
+    "extreme cramps",
+    "can't move",
+    "cannot move",
+    "passing out",
+    "soaking pad",
+    "soaking through",
+    "hemorrhage",
+    "unconscious",
+    "chest pain",
+    "trouble breathing",
+]
