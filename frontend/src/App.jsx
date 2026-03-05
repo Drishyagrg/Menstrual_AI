@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import {
   sendChatMessage,
@@ -77,6 +77,9 @@ export default function App() {
   const [chatInput, setChatInput] = useState("");
   const [chatHistory, setChatHistory] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
+
+  // Chat auto-scroll ref
+  const chatRef = useRef(null);
 
   // Emotional state classification result (from daily log save)
   const [emotionalState, setEmotionalState] = useState(null);
@@ -310,6 +313,13 @@ export default function App() {
     loadLogForDate(logDate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logDate]);
+
+  // Auto-scroll chat to bottom on new messages
+  useEffect(() => {
+    if (chatRef.current) {
+      chatRef.current.scrollTop = chatRef.current.scrollHeight;
+    }
+  }, [chatHistory, chatLoading]);
 
   // ---------- rule-based recommendations (explainable) ----------
   const recommendations = useMemo(() => {
@@ -785,36 +795,46 @@ export default function App() {
 
       {tab === "Chatbot" && (
         <main className="grid">
-          <section className="card" style={{ gridColumn: "1 / -1" }}>
+          <section className="card chatCard" style={{ gridColumn: "1 / -1" }}>
             <h2>Health Chatbot (NLP-powered)</h2>
             <p className="hint">
               Ask about your cycle, predictions, symptoms, or emotional state.
               Uses TF-IDF + Cosine Similarity for natural language understanding.
             </p>
 
-            <div className="chatBox">
-              {chatHistory.length === 0 && (
-                <p className="hint">Try: "When is my next period?", "Is my cycle regular?", "What is my emotional state?"</p>
-              )}
-              {chatHistory.map((msg, idx) => (
-                <div key={idx} className={`chatMsg ${msg.role === "user" ? "chatUser" : "chatBot"}`}>
-                  <b>{msg.role === "user" ? "You" : "Bot"}:</b> {msg.text}
-                </div>
-              ))}
-              {chatLoading && <div className="chatMsg chatBot"><b>Bot:</b> Thinking...</div>}
-            </div>
+            <div className="chat-wrapper">
+              <div className="chat-messages" ref={chatRef}>
+                {chatHistory.length === 0 && (
+                  <p className="hint" style={{ textAlign: "center", marginTop: 40 }}>
+                    Try: "When is my next period?", "Is my cycle regular?", "Do I have PMS?"
+                  </p>
+                )}
+                {chatHistory.map((msg, idx) => (
+                  <div
+                    key={idx}
+                    className={`chatMsg ${msg.role === "user" ? "chatUser" : "chatBot chatFadeIn"}`}
+                  >
+                    <b>{msg.role === "user" ? "You" : "Bot"}:</b> {msg.text}
+                  </div>
+                ))}
+                {chatLoading && (
+                  <div className="chatMsg chatBot chatFadeIn">
+                    <b>Bot:</b> <span className="typingDots">Thinking<span>.</span><span>.</span><span>.</span></span>
+                  </div>
+                )}
+              </div>
 
-            <div className="row2" style={{ marginTop: 10 }}>
-              <input
-                type="text"
-                className="chatInput"
-                placeholder="Ask me anything..."
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleChatSend()}
-                style={{ flex: 1, width: "auto" }}
-              />
-              <button onClick={handleChatSend} disabled={chatLoading}>Send</button>
+              <div className="chat-input-box">
+                <input
+                  type="text"
+                  className="chatInput"
+                  placeholder="Ask me anything..."
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleChatSend()}
+                />
+                <button onClick={handleChatSend} disabled={chatLoading}>Send</button>
+              </div>
             </div>
           </section>
         </main>
