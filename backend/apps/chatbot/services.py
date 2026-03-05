@@ -1,8 +1,9 @@
 """
 Chatbot Service — Upgraded with TF-IDF + Cosine Similarity NLP.
-Old keyword matching is replaced by semantic intent detection.
+Context-aware: uses session memory to resolve short follow-up messages.
 """
 import numpy as np
+from datetime import date, timedelta
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -40,7 +41,7 @@ def _build_intent_index():
 # Pre-build index on module import (fast — small corpus)
 _VECTORIZER, _TFIDF_MATRIX, _INTENT_LABELS = _build_intent_index()
 
-SIMILARITY_THRESHOLD = 0.25  # Minimum cosine similarity to consider a match
+SIMILARITY_THRESHOLD = 0.35  # Minimum cosine similarity to consider a match
 
 
 def detect_intent(message):
@@ -57,6 +58,18 @@ def detect_intent(message):
     if best_score >= SIMILARITY_THRESHOLD:
         return _INTENT_LABELS[best_idx], round(best_score, 3)
     return None, 0.0
+
+
+# ============= Context Memory =============
+
+def _get_last_intent(user_profile):
+    """Fetch the last detected intent from chat history for conversational context."""
+    last_msg = ChatMessage.objects.filter(
+        user=user_profile, intent__isnull=False
+    ).order_by("-timestamp").first()
+    if last_msg:
+        return last_msg.intent
+    return None
 
 
 # ============= Confidence Info Helper =============
@@ -79,26 +92,43 @@ def _get_confidence_info(cycles):
 
 def chatbot_response(message, user):
     """
-    NLP-powered Chatbot — Section 4.10 (Upgraded).
+    Context-aware NLP Chatbot — Section 4.10 (Upgraded).
     Uses TF-IDF + Cosine Similarity for intent detection.
-    Falls back to FAQ keyword matching if no intent is detected.
+    Maintains conversational context via stored intent in ChatMessage.
 
     Handles:
-    1. Next period prediction queries
-    2. Cycle regularity queries
-    3. Confidence interval / uncertainty
-    4. Mean cycle length queries
-    5. Mood / feel queries → daily suggestions
-    6. Variability queries
-    7. Emotional state classification
-    8. General FAQ knowledge base
-    9. Default fallback
+    1. Greeting
+    2. Gratitude / thanks
+    3. Next period prediction queries
+    4. Cycle regularity queries
+    5. Confidence interval / uncertainty
+    6. Mean cycle length queries
+    7. Mood / feel queries → daily suggestions
+    8. Variability queries
+    9. Emotional state classification
+    10. PMS check
+    11. General FAQ knowledge base
+    12. Context-aware default fallback
     """
     msg = message.lower().strip()
     cycles = list(CycleRecord.objects.filter(user=user.userprofile).order_by("start_date"))
 
     # Step 1: Detect intent via TF-IDF + Cosine Similarity
-    intent, confidence = detect_intent(message)
+    intent, score = detect_intent(message)
+
+    # Step 2: Conversational context — reuse last intent for short follow-ups
+    if intent is None and len(msg) < 15:
+        last_intent = _get_last_intent(user.userprofile)
+        if last_intent:
+            intent = last_intent
+
+    # --- Greeting ---
+    if intent == "greeting":
+        return "Hi! I can help you understand your cycle, predictions, or mood patterns. What would you like to check today?"
+
+    # --- Gratitude ---
+    if intent == "thanks":
+        return "You're welcome! Keep tracking consistently — the more data you log, the smarter the predictions become."
 
     # 1. Next period prediction
     if intent == "next_period":
@@ -174,24 +204,51 @@ def chatbot_response(message, user):
             )
         return "I need at least one daily log to classify your emotional state. Please log today's check-in."
 
-    # 8. General FAQ knowledge base (keyword fallback)
+    # 8. PMS check
+    if intent == "pms_check":
+        predicted = predict_next_start_date(cycles)
+        if predicted:
+            try:
+                predicted_date = date.fromisoformat(str(predicted))
+                days_until = (predicted_date - date.today()).days
+                if 1 <= days_until <= 7:
+                    return (
+                        f"You are within the typical PMS window — your next period is predicted "
+                        f"in about {days_until} day(s) ({predicted}). Common PMS symptoms include "
+                        f"mood changes, bloating, fatigue, and headaches. Stay hydrated and get rest."
+                    )
+                elif days_until > 7:
+                    return (
+                        f"You are not currently in the typical PMS phase. Your next period is "
+                        f"predicted around {predicted} ({days_until} days away). PMS usually "
+                        f"occurs within 7 days before your period."
+                    )
+                else:
+                    return (
+                        f"Your predicted period date ({predicted}) has already passed or is today. "
+                        f"If you haven't started yet, consider logging an update."
+                    )
+            except (ValueError, TypeError):
+                return "I couldn't parse the predicted date. Please ensure you have enough cycle data."
+        return "I need at least 2 cycle records to check your PMS status. Please log more cycles."
+
+    # 9. General FAQ knowledge base (keyword fallback)
     for key in FAQ_KNOWLEDGE:
         if key in msg:
             return FAQ_KNOWLEDGE[key]
 
-    # 9. Default fallback
+    # 10. Context-aware default fallback
     return (
-        "I can help with menstrual health queries. Try asking: "
-        "'When is my next period?', 'Is my cycle regular?', "
-        "'What does my variability mean?', 'How do I feel today?', "
-        "or 'What is my emotional state?'"
+        "I'm not sure I understood that. I can help with predictions, cycle regularity, "
+        "mood insights, or emotional state. Try rephrasing your question."
     )
 
 
-def save_chat_message(user_profile, user_message, system_response):
-    """Persist chat history to DB — matches ChatMessage in ER diagram."""
+def save_chat_message(user_profile, user_message, system_response, intent=None):
+    """Persist chat history to DB with detected intent for context memory."""
     ChatMessage.objects.create(
         user=user_profile,
         user_message=user_message,
         system_response=system_response,
+        intent=intent,
     )
