@@ -10,3 +10,9 @@ __pycache__/
 # Database
 *.sqlite3
 db.sqlite3
+
+
+.env
+node_modules/
+schema.sql
+API_CONTRACTS/
