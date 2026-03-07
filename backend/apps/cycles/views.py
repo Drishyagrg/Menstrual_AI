@@ -84,7 +84,6 @@ def user_cycles(request):
 
 
 @api_login_required
-@csrf_exempt
 def create_cycle(request):
     """
     POST /cycles/add/
@@ -136,7 +135,6 @@ def create_cycle(request):
 
 
 @api_login_required
-@csrf_exempt
 def delete_cycle(request):
     """POST /cycles/delete/ — Delete a CycleRecord by start_date."""
     if request.method != "POST":
@@ -391,29 +389,83 @@ def daily_log(request):
         log_date_str = data.get("log_date", str(dt_date.today()))
         log_date = dt_date.fromisoformat(log_date_str)
 
+        # Normalise symptoms — frontend sends a list, keep as list
+        symptoms = data.get("symptoms", [])
+        if isinstance(symptoms, dict):
+            symptoms = [k for k, v in symptoms.items() if v]
+
         log, created = DailyLog.objects.update_or_create(
             user=profile,
             log_date=log_date,
             defaults={
-                "mood": data.get("mood", "neutral"),
-                "energy": int(data.get("energy", 5)),
+                "mood":      data.get("mood", "neutral"),
+                "energy":    int(data.get("energy", 5)),
                 "intensity": int(data.get("intensity", 0)),
-                "symptoms": data.get("symptoms", {}),
-                "notes": data.get("notes", ""),
+                "symptoms":  symptoms,
+                "notes":     data.get("notes", ""),
             }
         )
+
+        # Classify emotional state and include in response
+        emotional_state_data = None
+        try:
+            from .services import classify_emotional_state
+            cycle_records = CycleRecord.objects.filter(user=profile).order_by("-start_date")
+            classification = classify_emotional_state(log, cycle_records)
+            emotional_state_data = classification
+        except Exception as exc:
+            logger.exception(
+                "Failed to classify emotional state for user %s on %s",
+                profile.user.id,
+                log.log_date,
+                exc_info=True,
+            )
 
         return JsonResponse({
             "status": "created" if created else "updated",
             "log": {
-                "log_date": str(log.log_date),
-                "mood": log.mood,
-                "energy": log.energy,
+                "log_date":  str(log.log_date),
+                "mood":      log.mood,
+                "energy":    log.energy,
                 "intensity": log.intensity,
-            }
+                "symptoms":  log.symptoms,
+            },
+            "emotional_state": emotional_state_data,
         })
 
     return JsonResponse({"error": "GET or POST required."}, status=405)
+
+
+# ═══════════════════════════════════════════════════════════
+# NEW — ALL DAILY LOGS (for Insights / frontend cache)
+# ═══════════════════════════════════════════════════════════
+
+@api_login_required
+def all_daily_logs(request):
+    """
+    GET /cycles/daily-log/all/ → return all daily logs for the user
+    Used by the frontend on mount to populate the Insights tab.
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "GET required."}, status=405)
+
+    profile = request.user.userprofile
+    logs = DailyLog.objects.filter(user=profile).order_by("-log_date")
+
+    return JsonResponse({
+        "daily_logs": [
+            {
+                "log_date":  str(log.log_date),                "mood":      log.mood,
+                "energy":    log.energy,
+                "intensity": log.intensity,
+                "symptoms":  log.symptoms if isinstance(log.symptoms, list)
+                             else list(log.symptoms.keys()) if isinstance(log.symptoms, dict)
+                             else [],
+                "notes":     log.notes or "",
+            }
+            for log in logs
+        ]
+    })
 
 
 # ═══════════════════════════════════════════════════════════

@@ -23,6 +23,7 @@ from .views import (
     chart_data,
     model_comparison,
     daily_log,
+    all_daily_logs,
     emotional_state,
     reminders,
 )
@@ -43,6 +44,7 @@ urlpatterns = [
 
     # Daily tracking
     path("daily-log/",         daily_log),
+    path("daily-log/all/",     all_daily_logs),
     path("emotional-state/",   emotional_state),
 
     # Reminders
