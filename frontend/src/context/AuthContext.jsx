@@ -4,10 +4,9 @@ import { getMe, login as apiLogin, register as apiRegister, logout as apiLogout 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);       // { user_id, username, email, ... }
-  const [loading, setLoading] = useState(true);  // initial session check
+  const [user, setUser]       = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  // On mount, check if the user already has a session
   useEffect(() => {
     getMe()
       .then(setUser)
@@ -16,23 +15,27 @@ export function AuthProvider({ children }) {
   }, []);
 
   async function loginUser(username, password) {
-    const data = await apiLogin(username, password);
-    // After login, fetch full profile
+    await apiLogin(username, password);
     const profile = await getMe();
     setUser(profile);
-    return data;
+    return profile;
   }
 
   async function registerUser(username, email, password, extra = {}) {
-    const data = await apiRegister(username, email, password, extra);
+    await apiRegister(username, email, password, extra);
     const profile = await getMe();
     setUser(profile);
-    return data;
+    return profile;
   }
 
   async function logoutUser() {
     await apiLogout();
     setUser(null);
+    try {
+      await apiLogout();
+    } finally { 
+      setUser(null); 
+    }
   }
 
   return (

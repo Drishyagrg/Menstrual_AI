@@ -5,20 +5,18 @@ import "./Auth.css";
 
 export default function RegisterPage() {
   const { registerUser } = useAuth();
-  const navigate = useNavigate();
-
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
+  const navigate         = useNavigate();
+  const [username,    setUsername]    = useState("");
+  const [email,       setEmail]       = useState("");
+  const [password,    setPassword]    = useState("");
+  const [confirm,     setConfirm]     = useState("");
   const [dateOfBirth, setDateOfBirth] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [error,       setError]       = useState("");
+  const [loading,     setLoading]     = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-
     if (!username.trim() || !password) {
       setError("Username and password are required.");
       return;
@@ -31,7 +29,6 @@ export default function RegisterPage() {
       setError("Passwords do not match.");
       return;
     }
-
     setLoading(true);
     try {
       const extra = {};
@@ -50,8 +47,8 @@ export default function RegisterPage() {
       <div className="auth-card">
         <div className="auth-logo">
           <span className="auth-logo-icon">🌸</span>
-          <h1 className="auth-title">Period Tracker</h1>
-          <p className="auth-subtitle">Start tracking your cycle today</p>
+          <h1 className="auth-title">FlowCare</h1>
+          <p className="auth-subtitle">start your journey</p>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -66,8 +63,9 @@ export default function RegisterPage() {
               className="auth-input"
               placeholder="Choose a username"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={e => setUsername(e.target.value)}
               autoFocus
+              autoComplete="username"
             />
           </label>
 
@@ -78,7 +76,8 @@ export default function RegisterPage() {
               className="auth-input"
               placeholder="you@example.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={e => setEmail(e.target.value)}
+              autoComplete="email"
             />
           </label>
 
@@ -89,7 +88,8 @@ export default function RegisterPage() {
               className="auth-input"
               placeholder="At least 6 characters"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={e => setPassword(e.target.value)}
+              autoComplete="new-password"
             />
           </label>
 
@@ -100,7 +100,8 @@ export default function RegisterPage() {
               className="auth-input"
               placeholder="Re-enter your password"
               value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
+              onChange={e => setConfirm(e.target.value)}
+              autoComplete="new-password"
             />
           </label>
 
@@ -110,12 +111,12 @@ export default function RegisterPage() {
               type="date"
               className="auth-input"
               value={dateOfBirth}
-              onChange={(e) => setDateOfBirth(e.target.value)}
+              onChange={e => setDateOfBirth(e.target.value)}
             />
           </label>
 
           <button type="submit" className="auth-btn" disabled={loading}>
-            {loading ? "Creating account..." : "Create Account"}
+            {loading ? "Creating account…" : "Create Account"}
           </button>
         </form>
 

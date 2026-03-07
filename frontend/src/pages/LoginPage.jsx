@@ -4,19 +4,18 @@ import { useAuth } from "../context/AuthContext";
 import "./Auth.css";
 
 export default function LoginPage() {
-  const { loginUser } = useAuth();
-  const navigate = useNavigate();
-
+  const { loginUser }   = useAuth();
+  const navigate        = useNavigate();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [error, setError]       = useState("");
+  const [loading, setLoading]   = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
     if (!username.trim() || !password) {
-      setError("Please enter both username and password.");
+      setError("Please enter your username and password.");
       return;
     }
     setLoading(true);
@@ -35,8 +34,8 @@ export default function LoginPage() {
       <div className="auth-card">
         <div className="auth-logo">
           <span className="auth-logo-icon">🌸</span>
-          <h1 className="auth-title">Period Tracker</h1>
-          <p className="auth-subtitle">Your personal cycle companion</p>
+          <h1 className="auth-title">FlowCare</h1>
+          <p className="auth-subtitle">cycle wellness</p>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -51,8 +50,9 @@ export default function LoginPage() {
               className="auth-input"
               placeholder="Enter your username"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={e => setUsername(e.target.value)}
               autoFocus
+              autoComplete="username"
             />
           </label>
 
@@ -63,12 +63,13 @@ export default function LoginPage() {
               className="auth-input"
               placeholder="Enter your password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={e => setPassword(e.target.value)}
+              autoComplete="current-password"
             />
           </label>
 
           <button type="submit" className="auth-btn" disabled={loading}>
-            {loading ? "Signing in..." : "Sign In"}
+            {loading ? "Signing in…" : "Sign In"}
           </button>
         </form>
 

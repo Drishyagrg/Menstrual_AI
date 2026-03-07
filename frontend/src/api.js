@@ -1,36 +1,32 @@
 /**
- * API Service — connects React frontend to Django backend.
- * All API calls go through this module.
+ * api.js — FlowCare frontend ↔ Django backend
+ * All requests use session cookies + CSRF token.
  */
 
-const API_BASE = "http://localhost:8000";
+const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
+/* ── CSRF ──────────────────────────────────────────────── */
 function getCookie(name) {
-  const value = `; ${document.cookie}`;
-  const parts = value.split(`; ${name}=`);
+  const val = `; ${document.cookie}`;
+  const parts = val.split(`; ${name}=`);
   if (parts.length === 2) return parts.pop().split(";").shift();
   return null;
 }
 
-// Fetch CSRF cookie from Django (call once on app load)
 export async function fetchCsrfToken() {
   await fetch(`${API_BASE}/auth/csrf/`, { credentials: "include" });
 }
-
-// Auto-fetch CSRF cookie on module load
 fetchCsrfToken().catch(() => {});
 
+/* ── core fetch ────────────────────────────────────────── */
 async function apiFetch(path, options = {}) {
   const url = `${API_BASE}${path}`;
   const headers = {
     "Content-Type": "application/json",
     ...(options.headers || {}),
   };
-
   const csrfToken = getCookie("csrftoken");
-  if (csrfToken) {
-    headers["X-CSRFToken"] = csrfToken;
-  }
+  if (csrfToken) headers["X-CSRFToken"] = csrfToken;
 
   const res = await fetch(url, {
     credentials: "include",
@@ -38,96 +34,112 @@ async function apiFetch(path, options = {}) {
     headers,
   });
 
-  // Handle non-JSON responses (e.g. HTML error pages)
   const contentType = res.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
-    throw new Error(`Unexpected response (${res.status}). Please log in again.`);
+    throw new Error(`Server error (${res.status}). Please try again.`);
   }
-
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || `API error ${res.status}`);
+    throw new Error(data.error || data.detail || `Error ${res.status}`);
   }
   return data;
 }
 
-// ---------- Auth ----------
+/* ── Auth ──────────────────────────────────────────────── */
 export async function register(username, email, password, extra = {}) {
   return apiFetch("/auth/register/", {
     method: "POST",
     body: JSON.stringify({ username, email, password, ...extra }),
   });
 }
-
 export async function login(username, password) {
   return apiFetch("/auth/login/", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
 }
-
 export async function logout() {
   return apiFetch("/auth/logout/", { method: "POST" });
 }
-
 export async function getMe() {
   return apiFetch("/auth/me/");
 }
 
-// ---------- Cycles ----------
+/* ── Cycles ────────────────────────────────────────────── */
 export async function getMyCycles() {
   return apiFetch("/cycles/my-cycles/");
 }
-
 export async function saveCycle(cycleData) {
   return apiFetch("/cycles/add/", {
     method: "POST",
     body: JSON.stringify(cycleData),
   });
 }
-
 export async function deleteCycle(start_date) {
   return apiFetch("/cycles/delete/", {
     method: "POST",
     body: JSON.stringify({ start_date }),
   });
 }
-
-// ---------- Predictions ----------
-export async function getPredictionSummary() {
-  return apiFetch("/predictions/summary/");
+// Dashboard — all home data in one call
+export async function getDashboard() {
+  return apiFetch("/cycles/dashboard/");
+}
+// Chart data — cycle lengths + EWMA series
+export async function getChartData() {
+  return apiFetch("/cycles/chart-data/");
 }
 
-// ---------- Daily Log ----------
+/* ── Daily Log ─────────────────────────────────────────── */
+// NOTE: daily-log lives under /cycles/ (not /predictions/)
 export async function saveDailyLog(logData) {
-  return apiFetch("/predictions/daily-log/", {
+  return apiFetch("/cycles/daily-log/", {
     method: "POST",
     body: JSON.stringify(logData),
   });
 }
-
 export async function getDailyLogs() {
-  return apiFetch("/predictions/daily-log/");
+  return apiFetch("/cycles/daily-log/all/");
 }
 
-// ---------- Emotional State ----------
+/* ── Emotional State ───────────────────────────────────── */
+// NOTE: emotional-state lives under /cycles/ (not /predictions/)
 export async function getEmotionalState() {
-  return apiFetch("/predictions/emotional-state/");
+  return apiFetch("/cycles/emotional-state/");
 }
-
-export async function postEmotionalState(emotions, cycleDay, note = "") {
-  return apiFetch("/predictions/emotional-state/", {
+export async function postEmotionalState(payload) {
+  return apiFetch("/cycles/emotional-state/", {
     method: "POST",
-    body: JSON.stringify({ emotions, cycle_day: cycleDay, note }),
+    body: JSON.stringify(payload),
   });
 }
 
-// ---------- Reminders ----------
+/* ── Predictions ───────────────────────────────────────── */
+export async function getPredictionSummary() {
+  return apiFetch("/predictions/summary/");
+}
+export async function getPredictionHistory() {
+  return apiFetch("/predictions/history/");
+}
+
+/* ── Reminders ─────────────────────────────────────────── */
+export async function getReminders() {
+  return apiFetch("/cycles/reminders/");
+}
+export async function getTodayReminders() {
+  return apiFetch("/reminders/today/");
+}
+export async function dismissReminder(id) {
+  return apiFetch("/reminders/dismiss/", {
+    method: "POST",
+    body: JSON.stringify({ id }),
+  });
+}
 export async function getReminderStatus() {
   return apiFetch("/reminders/status/");
 }
 
-// ---------- Chatbot ----------
+/* ── Chatbot ───────────────────────────────────────────── */
 export async function sendChatMessage(message) {
   return apiFetch(`/chatbot/chat/?message=${encodeURIComponent(message)}`);
 }
