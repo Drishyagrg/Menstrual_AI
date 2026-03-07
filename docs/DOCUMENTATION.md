@@ -16,9 +16,11 @@
 8. [ML Pipeline](#ml-pipeline)
 9. [Chatbot NLP](#chatbot-nlp)
 10. [Emotional State Classification](#emotional-state-classification)
-11. [Training Notebook](#training-notebook)
-12. [Environment Variables](#environment-variables)
-13. [File-by-File Changelog](#file-by-file-changelog)
+11. [Prediction Services](#prediction-services)
+12. [Reminder System](#reminder-system)
+13. [Training Notebook](#training-notebook)
+14. [Environment Variables](#environment-variables)
+15. [File-by-File Changelog](#file-by-file-changelog)
 
 ---
 
@@ -30,9 +32,9 @@ Menstrual AI is a full-stack period tracking and health prediction application. 
 - **React 19 + Vite** frontend
 - **scikit-learn ML models** for cycle prediction (personalized, per-user training)
 - **Rule-based emotional state classifier** (transparent, no training needed)
-- **TF-IDF NLP chatbot** for health Q&A
+- **TF-IDF n-gram NLP chatbot** for health Q&A with intent chaining and emergency detection
 
-Users can log periods, track symptoms, receive ML-powered predictions, chat with an NLP bot, and get emotional-state classification.
+Users can log periods, track daily symptoms, receive ML-powered predictions, chat with an NLP bot, get emotional-state classification, and manage reminders.
 
 ---
 
@@ -44,10 +46,11 @@ Mentrual_AI/
 │   ├── core/              # Django project config (settings, urls, wsgi, decorators)
 │   ├── apps/
 │   │   ├── users/         # Auth (csrf/register/login/logout/me)
-│   │   ├── cycles/        # Cycle records, daily logs, ALL Django models
-│   │   ├── predictions/   # Ensemble prediction API, emotional state API, daily log
-│   │   ├── reminders/     # Reminder status API
-│   │   ├── chatbot/       # NLP chatbot (TF-IDF + cosine similarity)
+│   │   ├── cycles/        # Cycle CRUD, daily logs, ALL Django models, dashboard,
+│   │   │                  #   chart data, emotional state, reminders, prediction pipeline
+│   │   ├── predictions/   # Prediction summary & history API (delegates to cycles/services)
+│   │   ├── reminders/     # Reminder status, all/today/dismiss APIs, email service
+│   │   ├── chatbot/       # NLP chatbot (TF-IDF n-gram + cosine similarity + intent chaining)
 │   │   └── ml_engine/     # ML models (Ridge, RF, SVR, EWMA) + rule-based emotional classifier
 │   ├── ml/notebooks/      # Jupyter training notebook
 │   ├── schema.sql         # Raw PostgreSQL CREATE TABLE statements
@@ -56,7 +59,7 @@ Mentrual_AI/
 │   └── src/
 │       ├── App.jsx         # Main React component (4 tabs)
 │       ├── App.css         # Styles (glassmorphism + rose theme)
-│       ├── api.js          # API service layer (fetch + CSRF wrappers)
+│       ├── api.js          # API service layer (fetch + CSRF wrappers, 18 functions)
 │       ├── main.jsx        # Entry point (React Router + auth guards)
 │       ├── context/
 │       │   └── AuthContext.jsx  # Session auth state provider
@@ -74,8 +77,10 @@ React Frontend  →  api.js (fetch + CSRF)  →  Django REST API
                                                 ├── views.py (request handling)
                                                 ├── services.py (business logic)
                                                 └── ml_engine/ (ML inference)
-                                                      ├── regression.py (Ridge/RF/SVR)
+                                                      ├── regression.py (Ridge/RF/SVR + tiered ensemble)
                                                       ├── ewma.py (smoothing)
+                                                      ├── evaluation.py (MAE/RMSE evaluation)
+                                                      ├── baseline_comparision.py (walk-forward comparison)
                                                       └── emotional_state.py (rule-based classifier)
 ```
 
@@ -95,69 +100,137 @@ main.jsx (BrowserRouter + AuthProvider)
 
 All Django models are defined in `cycles/models.py` (9 models total). The `predictions/models.py`, `reminders/models.py`, and `chatbot/models.py` files are empty placeholders.
 
+### Endpoint Centralization
+
+Daily logs, emotional state, and reminders are served from `cycles/` URLs (not `predictions/`). The `predictions/` app only provides `summary/` and `history/` endpoints, delegating to `cycles/services.run_full_prediction()`.
+
 ---
 
 ## Upgrades Summary
 
-### 1. Prediction — Ensemble ML Models
+### 1. Prediction — Tiered Ensemble ML Models
 
-**Before:** Single Ridge Regression model.  
-**After:** Four-model ensemble using Ridge + Random Forest + SVR + EWMA with inverse-MAE weighted averaging.
+**Before:** Single Ridge Regression model.
+**After:** Tiered small-data ensemble with data-size-aware model activation.
 
-- `ml_engine/regression.py` — Added `train_random_forest()`, `train_svr()`, `ensemble_predict()` with model caching (MD5-keyed, max 100 entries)
-- `predictions/views.py` — Returns weighted ensemble prediction + individual model breakdown + confidence interval + prediction confidence level
-- `ml_engine/baseline_comparision.py` — Walk-forward evaluation now compares 6 methods
+- **Tiered strategy** (based on number of logged cycle lengths):
+  - `n ≤ 2` → EWMA only (no ML)
+  - `n = 3–4` → Ridge + EWMA
+  - `n = 5–9` → Ridge + Random Forest + EWMA
+  - `n ≥ 10` → Full ensemble: Ridge + RF + SVR + EWMA
+- `ml_engine/regression.py` — Tiered model activation, inverse-MAE weighted averaging (including EWMA — no longer hardcoded), model caching (MD5-keyed, max 100 entries), tightened confidence thresholds (1.0/2.0)
+- `cycles/services.py` — `run_full_prediction()` pipeline: trains → evaluates → saves Prediction + ModelMetrics to DB → auto-creates Reminders → auto-saves Suggestions → returns full response
+- `predictions/views.py` — Delegates to `run_full_prediction()` (no duplicate logic), generates reminders via `reminders/services`
+- `ml_engine/baseline_comparision.py` — Walk-forward evaluation comparing 6 methods
+- **New endpoints:**
+  - `GET /cycles/predict/` — full prediction with DB persistence
+  - `GET /cycles/dashboard/` — all dashboard data in one API call
+  - `GET /cycles/chart-data/` — cycle lengths + EWMA series for charts
+  - `GET /cycles/model-comparison/` — MAE/RMSE comparison table
+  - `GET /predictions/history/` — last 20 predictions for the user
 
-### 2. Chatbot — TF-IDF NLP
+### 2. Chatbot — TF-IDF NLP (Fully Upgraded)
 
-**Before:** Simple keyword if/else matching.  
-**After:** TF-IDF vectorization + cosine similarity intent detection with confidence scoring.
+**Before:** Simple keyword if/else matching.
+**After:** TF-IDF n-gram (1,3) vectorization + cosine similarity with multi-layer processing pipeline.
 
-- `chatbot/services.py` — `detect_intent()` uses TF-IDF; falls back to FAQ keywords (14 keyword-based entries)
-- `chatbot/knowledge.py` — Added `INTENT_CORPUS` with 7 intent categories (~40 phrases) and `FAQ_KNOWLEDGE` with 14 keyword entries
-- Similarity threshold: 0.25 (configurable)
+- `chatbot/services.py` — Full NLP pipeline:
+  1. **Emergency detection** — rule-based safety layer (runs before NLP)
+  2. **Topic boundary detection** — rejects off-topic queries using `MEDICAL_TERMS` vocabulary
+  3. **TF-IDF intent matching** — n-grams (1,3) for phrase-aware detection
+  4. **Intent chaining** — context memory for short follow-up messages (resolves from last `ChatMessage.intent`)
+  5. **Multi-level confidence scoring**: HIGH (>0.60), MEDIUM (0.35–0.60), LOW (<0.35)
+  6. **Personalized responses** — humanized variability and cycle length interpretations
+  7. **DB-driven FAQ** — admin-configurable FAQ entries override static knowledge
+- `chatbot/knowledge.py` — `INTENT_CORPUS` with 10 intent categories (~100+ phrases), `FAQ_KNOWLEDGE` with 16 keyword entries, `MEDICAL_TERMS` topic vocabulary, `EMERGENCY_TERMS` safety detection
+- **Response now includes `intent` + `confidence`** in JSON (persisted to `ChatMessage` for analytics)
 - **Endpoint:** `GET /chatbot/chat/?message=<text>` (query parameter, not POST body)
 
 ### 3. Database — SQLite → PostgreSQL
 
-**Before:** SQLite with Django ORM only.  
+**Before:** SQLite with Django ORM only.
 **After:** PostgreSQL configured via environment variables + raw SQL schema.
 
 - `core/settings.py` — PostgreSQL config from `.env`
 - `schema.sql` — 9 CREATE TABLE statements + indexes + sample queries
 - Tables: `users_userprofile`, `cycles_cyclerecord`, `cycles_dailylog`, `cycles_prediction`, `cycles_modelmetrics`, `cycles_reminder`, `cycles_suggestion`, `cycles_chatmessage`, `cycles_emotionalstate`
+- **New model fields** (added via migrations 0006–0007):
+  - `ChatMessage.intent` — stores detected intent for context memory / intent chaining
+  - `ChatMessage.confidence_score` — stores TF-IDF confidence for analytics
 
 ### 4. Emotional State Classification
 
-**Before:** Did not exist.  
+**Before:** Did not exist.
 **After:** Pure rule-based classifier using cycle phase + selected emotions. **No ML, no training, no saved models** — matches our "small data learning" thesis.
 
 - `ml_engine/emotional_state.py` — `EmotionalStateClassifier` class with `classify()`, `get_phase()`, `get_insights()`
-- `predictions/views.py` — `emotional_state_view()` endpoint (`POST` with emotions or `GET` from latest DailyLog)
+- `cycles/views.py` — `emotional_state()` endpoint (`POST` to classify + save, `GET` for latest)
 - `cycles/models.py` — `EmotionalState` Django model (stores selected_emotions, state, subtype, suggestion)
 - Input: cycle_day (int) + selected_emotions (list of strings from 25 emotion options)
 - Output: state, subtype, confidence (high/medium/low), reason, suggestion
+- **Auto-classified on daily log save** — backend classifies emotional state when a daily log is posted
 
 **Design Decision:** We chose rule-based classification over ML because:
 1. **Matches our thesis** — No training data needed, works immediately
-2. **More appropriate** — Emotions from selected options don’t need complex ML
-3. **Consistent** — Follows same “small data” philosophy as cycle prediction
+2. **More appropriate** — Emotions from selected options don't need complex ML
+3. **Consistent** — Follows same "small data" philosophy as cycle prediction
 4. **Transparent** — Users understand exactly why they got each classification
 
-### 5. Frontend — Auth & Routing
+### 5. Cycle Phase Detection & Reproductive Health Tracking
 
-**Before:** Simple single-page app with no authentication.  
-**After:** Full auth flow with session management and protected routes.
+**Before:** No phase awareness.
+**After:** Cycle phase detection with ovulation estimation and PMS window tracking.
+
+- `cycles/services.py` — New functions:
+  - `get_current_cycle_phase(cycles)` → phase name + day number (menstrual 1–5, follicular 6–13, ovulation 14–16, luteal 17+)
+  - `estimate_ovulation_date(predicted_next_start)` → 14 days before predicted next period
+  - `get_pms_window(predicted_next_start)` → PMS start date + whether user is currently in PMS
+- Phase info included in prediction responses and dashboard
+
+### 6. Daily Log & Suggestion Engine
+
+**Before:** No daily tracking.
+**After:** Full daily log system with auto-classification and suggestion engine.
+
+- `cycles/views.py` — `daily_log()` (POST: create/update + auto-classify emotional state; GET: today's log), `all_daily_logs()` (GET: all logs for Insights tab)
+- `predictions/services.py` — `infer_daily_suggestions()` combined suggestion engine with 7 rule categories:
+  1. Period reminder (ensemble-based)
+  2. Period window ±1 day
+  3. PMS window detection
+  4. Ovulation window
+  5. Mood + symptom based (from DailyLog)
+  6. Cycle phase suggestion
+  7. Cycle variability insight
+- Saves suggestions once per day with duplicate prevention (`get_or_create`)
+
+### 7. Reminder System (Fully Upgraded)
+
+**Before:** Simple computed reminder string.
+**After:** Full DB-backed reminder system with 5 reminder types, dismissal, and multiple endpoints.
+
+- `reminders/services.py` — `generate_and_save_reminders()` creates 5 reminder types:
+  - Ovulation window (~14 days before)
+  - PMS window (7 days before)
+  - 2-day before, 1-day before, same day
+- `reminders/views.py` — 4 endpoints: `status/`, `all/`, `today/`, `dismiss/`
+- `cycles/views.py` — `reminders()` endpoint (list pending + dismiss via cycles URL)
+- Duplicate prevention with delete-and-recreate on each prediction
+- Email notification via `send_suggestion_email()` (Gmail SMTP)
+
+### 8. Frontend — Auth, Routing & API Expansion
+
+**Before:** Simple single-page app with no authentication.
+**After:** Full auth flow with session management, protected routes, and 18 API functions.
 
 - `main.jsx` — React Router with `ProtectedRoute` and `GuestRoute` guards
 - `context/AuthContext.jsx` — Session-based auth state provider
 - `pages/LoginPage.jsx` — Login form (username + password)
 - `pages/RegisterPage.jsx` — Registration form (username, email, password, confirm password, date of birth)
-- `api.js` — CSRF cookie auto-fetched on module load; 12 exported API functions
+- `api.js` — **18 exported API functions** covering auth, cycles, daily logs, emotional state, predictions, reminders, and chatbot
 - `App.jsx` — 4 tabs: Log, Insights, Recommendations, Chatbot (emotional state auto-classified on daily log save, shown inline on Log page)
 - Dual storage: `localStorage` (`periodTracker_v3`) + backend DB hydration on mount
 
-### 6. Additional Fixes Applied
+### 9. Additional Fixes Applied
 
 | Fix | File |
 |-----|------|
@@ -169,6 +242,7 @@ All Django models are defined in `cycles/models.py` (9 models total). The `predi
 | `api_login_required` decorator (returns 401 JSON) | `core/decorators.py` |
 | Auto-creates `UserProfile` for superusers | `core/decorators.py` |
 | Auth endpoints (csrf/register/login/logout/me) | `users/views.py`, `users/urls.py` |
+| Model cache cleared on cycle add/delete | `cycles/views.py` |
 | Frontend API service layer | `frontend/src/api.js` |
 | Frontend connected to backend | `App.jsx` (all 4 tabs) |
 
@@ -249,10 +323,10 @@ DB_PORT=5432
 
 ### Raw SQL Schema
 
-The file `backend/schema.sql` contains all 9 CREATE TABLE statements. You can run them directly in psql:
+The file `schema.sql` contains all 9 CREATE TABLE statements. You can run them directly in psql:
 
 ```bash
-psql -U postgres -d menstrual_ai -f backend/schema.sql
+psql -U postgres -d menstrual_ai -f schema.sql
 ```
 
 Or use Django migrations (recommended):
@@ -268,13 +342,13 @@ python manage.py migrate
 |-------|---------|
 | `users_userprofile` | Extended user profile (date_of_birth, height_cm, weight_kg) |
 | `cycles_cyclerecord` | Period start/end dates, flow intensity, symptoms per user |
-| `cycles_dailylog` | Daily symptoms, stress, sleep, activity |
-| `cycles_prediction` | Stored predictions with model type & confidence |
-| `cycles_modelmetrics` | MAE/RMSE per model for comparison |
-| `cycles_emotionalstate` | Emotional classification results per day |
-| `cycles_reminder` | User reminders (upcoming period, medication) |
-| `cycles_suggestion` | AI-generated lifestyle suggestions |
-| `cycles_chatmessage` | Chat history (user + bot messages) |
+| `cycles_dailylog` | Daily mood, energy, intensity, symptoms, notes |
+| `cycles_prediction` | Stored predictions with confidence bounds & metrics |
+| `cycles_modelmetrics` | MAE/RMSE per prediction for model comparison |
+| `cycles_emotionalstate` | Emotional classification results per day (rule-based) |
+| `cycles_reminder` | User reminders (ovulation, PMS, period countdown) |
+| `cycles_suggestion` | Phase-aware lifestyle suggestions |
+| `cycles_chatmessage` | Chat history (user + bot messages + intent + confidence_score) |
 
 ---
 
@@ -318,9 +392,17 @@ All endpoints except CSRF/register/login use session-based authentication via `@
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/cycles/my-cycles/` | List user's cycle records (sorted by start_date) |
+| GET | `/cycles/my-cycles/` | List user's cycle records + stats (sorted by start_date) |
 | POST | `/cycles/add/` | Create or update cycle record (by user + start_date) |
 | POST | `/cycles/delete/` | Delete cycle record by start_date |
+| GET | `/cycles/predict/` | Full ensemble prediction (saves to DB) |
+| GET | `/cycles/dashboard/` | All dashboard data in one call |
+| GET | `/cycles/chart-data/` | Cycle lengths + EWMA series for charts |
+| GET | `/cycles/model-comparison/` | MAE/RMSE comparison table for all models |
+| GET/POST | `/cycles/daily-log/` | GET: today's log; POST: create/update daily log |
+| GET | `/cycles/daily-log/all/` | All daily logs for the user |
+| GET/POST | `/cycles/emotional-state/` | GET: latest state; POST: classify + save |
+| GET/POST | `/cycles/reminders/` | GET: pending reminders; POST: dismiss reminder |
 
 **Create cycle request:**
 ```json
@@ -333,34 +415,139 @@ All endpoints except CSRF/register/login use session-based authentication via `@
 }
 ```
 
+**Create cycle response:**
+```json
+{
+  "status": "created",
+  "cycle": {
+    "id": 1,
+    "start_date": "2026-01-15",
+    "end_date": "2026-01-20",
+    "flow_intensity": "medium",
+    "symptoms": ["cramps", "bloating"]
+  }
+}
+```
+
+**My cycles response (GET):**
+```json
+{
+  "cycles": [
+    {
+      "id": 1,
+      "start_date": "2026-01-15",
+      "end_date": "2026-01-20",
+      "flow_intensity": "medium",
+      "symptoms": ["cramps"]
+    }
+  ],
+  "stats": {
+    "mean_cycle_length": 28.5,
+    "variability": 1.8,
+    "variability_type": "Regular",
+    "recent_trend": 0.5,
+    "total_cycles": 5
+  }
+}
+```
+
 **Delete cycle request:**
 ```json
 { "start_date": "2026-01-15" }
+```
+
+**Dashboard response (GET /cycles/dashboard/):**
+```json
+{
+  "cycles_logged": 6,
+  "mean_cycle_length": 28.5,
+  "variability": 1.8,
+  "variability_type": "Regular",
+  "current_phase": "follicular",
+  "current_cycle_day": 10,
+  "recent_trend": 0.5,
+  "ewma_series": [28.0, 28.2, 28.4],
+  "raw_cycle_lengths": [28, 29, 27, 28, 30],
+  "latest_prediction": {
+    "id": 42,
+    "predicted_cycle_length": 28.5,
+    "predicted_next_start_date": "2026-04-01",
+    "ovulation_estimate": "2026-03-18",
+    "pms_window_start": "2026-03-25",
+    "currently_in_pms": false,
+    "lower_confidence_bound": 26.2,
+    "upper_confidence_bound": 30.8,
+    "mae": 1.2,
+    "rmse": 1.5,
+    "created_at": "2026-03-07"
+  },
+  "latest_emotional_state": {
+    "state": "positive",
+    "subtype": "good mood",
+    "suggestion": "Great mood! Perfect time for activities you enjoy!",
+    "log_date": "2026-03-07"
+  },
+  "pending_reminders": [
+    {
+      "id": 1,
+      "reminder_text": "Your next period is predicted around 2026-04-01.",
+      "reminder_date": "2026-03-25",
+      "status": "pending"
+    }
+  ],
+  "last_daily_log": {
+    "log_date": "2026-03-07",
+    "mood": "happy",
+    "energy": 7,
+    "intensity": 3,
+    "symptoms": ["cramps"],
+    "notes": "Feeling good"
+  }
+}
+```
+
+**Chart data response (GET /cycles/chart-data/):**
+```json
+{
+  "labels": ["Cycle 1", "Cycle 2", "Cycle 3"],
+  "raw_cycle_lengths": [28, 29, 27],
+  "ewma_series": [28.0, 28.4, 27.8],
+  "mean": 28.0,
+  "predicted_next": 28.5,
+  "lower_ci": 26.2,
+  "upper_ci": 30.8
+}
 ```
 
 ### Predictions
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/predictions/summary/` | Weighted ensemble prediction + model comparison |
-| POST/GET | `/predictions/daily-log/` | POST: save daily health log; GET: list all logs |
-| POST/GET | `/predictions/emotional-state/` | POST: classify from selected emotions; GET: classify from latest DailyLog |
+| GET | `/predictions/summary/` | Full ensemble prediction pipeline (saves to DB, generates reminders) |
+| GET | `/predictions/history/` | Last 20 predictions for the user |
 
-**Prediction summary response:**
+**Prediction summary response (GET /predictions/summary/):**
 ```json
 {
+  "prediction_id": 42,
   "predicted_cycle_length": 28.5,
-  "predicted_next_date": "2026-04-01",
-  "confidence_interval": { "lower": 26.2, "upper": 30.8 },
-  "prediction_confidence": "high",
-  "model_spread": 0.6,
-  "variability": 2.1,
-  "features": { "mean": 28.3, "std_dev": 1.8, "trend": 0.5 },
-  "individual_predictions": {
-    "ridge": 28.2,
-    "random_forest": 28.8,
-    "svr": 28.5,
-    "ewma": 28.4
+  "predicted_next_start_date": "2026-04-01",
+  "ovulation_estimate": "2026-03-18",
+  "pms_window_start": "2026-03-25",
+  "currently_in_pms": false,
+  "lower_confidence_bound": 26.2,
+  "upper_confidence_bound": 30.8,
+  "confidence": "high",
+  "mae": 1.2,
+  "rmse": 1.5,
+  "current_phase": "follicular",
+  "current_cycle_day": 10,
+  "models_used": 4,
+  "individual_models": {
+    "ridge": { "prediction": 28.2, "weight": 0.83, "mae": 1.2, "rmse": 1.5 },
+    "random_forest": { "prediction": 28.8, "weight": 1.11, "mae": 0.9, "rmse": 1.1 },
+    "svr": { "prediction": 28.5, "weight": 1.00, "mae": 1.0, "rmse": 1.3 },
+    "ewma": { "prediction": 28.4, "weight": 0.91, "mae": 1.1, "rmse": 1.4 }
   },
   "model_comparison": {
     "ridge": { "mae": 1.2, "rmse": 1.5 },
@@ -368,10 +555,39 @@ All endpoints except CSRF/register/login use session-based authentication via `@
     "svr": { "mae": 1.0, "rmse": 1.3 },
     "ewma": { "mae": 1.1, "rmse": 1.4 }
   },
-  "model_evaluation": { ... },
-  "prediction_id": 42
+  "cycles_logged": 12,
+  "ewma_series": [28.0, 28.2, 28.4],
+  "raw_cycle_lengths": [28, 29, 27, 28, 30],
+  "reminders_generated": 5
 }
 ```
+
+**Prediction history response (GET /predictions/history/):**
+```json
+{
+  "predictions": [
+    {
+      "id": 42,
+      "predicted_cycle_length": 28.5,
+      "predicted_next_start_date": "2026-04-01",
+      "lower_confidence_bound": 26.2,
+      "upper_confidence_bound": 30.8,
+      "mae": 1.2,
+      "rmse": 1.5,
+      "created_at": "2026-03-07"
+    }
+  ],
+  "total": 1
+}
+```
+
+### Daily Log
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/cycles/daily-log/` | Create or update today's daily log (auto-classifies emotional state) |
+| GET | `/cycles/daily-log/?date=YYYY-MM-DD` | Get log for a specific date (defaults to today) |
+| GET | `/cycles/daily-log/all/` | Get all daily logs for the user |
 
 **Daily log request (POST):**
 ```json
@@ -385,11 +601,17 @@ All endpoints except CSRF/register/login use session-based authentication via `@
 }
 ```
 
-**Daily log response (POST — now includes emotional state):**
+**Daily log response (POST — includes auto-classified emotional state):**
 ```json
 {
-  "status": "success",
-  "created": true,
+  "status": "created",
+  "log": {
+    "log_date": "2026-03-01",
+    "mood": "happy",
+    "energy": 7,
+    "intensity": 3,
+    "symptoms": ["cramps"]
+  },
   "emotional_state": {
     "classification": {
       "state": "positive",
@@ -405,34 +627,66 @@ All endpoints except CSRF/register/login use session-based authentication via `@
 }
 ```
 
-> On save, a suggestion email is also sent to the user's registered email via Gmail SMTP.
-
-**Emotional state request (POST — user selects emotions directly):**
+**All daily logs response (GET /cycles/daily-log/all/):**
 ```json
 {
-  "emotions": ["anxious", "tired"],
-  "cycle_day": 22,
-  "note": "feeling off today"
+  "daily_logs": [
+    {
+      "log_date": "2026-03-07",
+      "mood": "happy",
+      "energy": 7,
+      "intensity": 3,
+      "symptoms": ["cramps"],
+      "notes": "Feeling good"
+    }
+  ]
 }
 ```
 
-**Emotional state response (POST or GET):**
+### Emotional State
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/cycles/emotional-state/` | Get latest emotional state classification |
+| POST | `/cycles/emotional-state/` | Classify from selected emotions + save |
+
+**Emotional state request (POST):**
 ```json
 {
-  "classification": {
+  "selected_emotions": ["anxious", "tired"],
+  "note": "feeling off today",
+  "log_date": "2026-03-07"
+}
+```
+
+**Emotional state response (POST):**
+```json
+{
+  "status": "created",
+  "emotional_state": {
     "state": "anxious",
     "subtype": "PMS-related anxiety",
     "confidence": "high",
-    "reason": "Anxiety detected during luteal phase (common)",
-    "suggestion": "Try deep breathing, herbal tea, or gentle exercise"
-  },
-  "cycle_day": 22,
-  "phase": "luteal",
-  "selected_emotions": ["anxious", "tired"]
+    "suggestion": "Try deep breathing, herbal tea, or gentle exercise",
+    "cycle_day": 22
+  }
 }
 ```
 
-> GET response also includes `log_date` when classifying from latest DailyLog.
+**Emotional state response (GET):**
+```json
+{
+  "emotional_state": {
+    "state": "anxious",
+    "subtype": "PMS-related anxiety",
+    "confidence_level": "high",
+    "suggestion": "Try deep breathing, herbal tea, or gentle exercise",
+    "log_date": "2026-03-07",
+    "cycle_day": 22,
+    "selected_emotions": ["anxious", "tired"]
+  }
+}
+```
 
 ### Chatbot
 
@@ -448,17 +702,59 @@ GET /chatbot/chat/?message=When%20is%20my%20next%20period%3F
 **Response:**
 ```json
 {
-  "reply": "Based on your cycle data, your next period is predicted to start around ..."
+  "reply": "Your next period is expected around 2026-04-01. The confidence range is 26.2–30.8 days cycle length.",
+  "intent": "next_period",
+  "confidence": 0.847
 }
 ```
 
-> Note: Intent detection and confidence scoring happen internally but are not exposed in the response. Chat messages are persisted to the `ChatMessage` model.
+> The `intent` and `confidence` fields are included in every response for frontend analytics/debug. Chat messages are persisted to the `ChatMessage` model with intent and confidence_score.
 
 ### Reminders
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/reminders/status/` | Get reminder status |
+| GET | `/reminders/status/` | Today's active period reminder (if any) |
+| GET | `/reminders/all/` | All pending reminders from DB |
+| GET | `/reminders/today/` | Reminders due exactly today |
+| POST | `/reminders/dismiss/` | Dismiss a reminder by ID |
+| GET | `/cycles/reminders/` | Pending reminders (via cycles URL) |
+| POST | `/cycles/reminders/` | Dismiss reminder (via cycles URL) |
+
+**Reminder status response (GET /reminders/status/):**
+```json
+{
+  "reminder": "Your period is expected in 2 days. Take care of yourself.",
+  "has_reminder": true
+}
+```
+
+**All reminders response (GET /reminders/all/):**
+```json
+{
+  "reminders": [
+    {
+      "id": 1,
+      "date": "2026-03-25",
+      "message": "📋 PMS window begins. You may notice mood changes, bloating, or fatigue over the next week.",
+      "status": "pending",
+      "prediction_id": 42,
+      "days_until": 18
+    }
+  ],
+  "count": 1
+}
+```
+
+**Dismiss reminder request (POST /reminders/dismiss/):**
+```json
+{ "id": 1 }
+```
+
+**Dismiss reminder response:**
+```json
+{ "status": "dismissed", "id": 1 }
+```
 
 ---
 
@@ -466,27 +762,40 @@ GET /chatbot/chat/?message=When%20is%20my%20next%20period%3F
 
 ### Models Overview
 
-| Model | Type | Purpose | Module |
-|-------|------|---------|--------|
-| Ridge Regression | Linear | Cycle length prediction | `regression.py` |
-| Random Forest | Ensemble | Cycle length prediction | `regression.py` |
-| SVR | Kernel | Cycle length prediction (with `StandardScaler`) | `regression.py` |
-| EWMA | Smoothing | Trend-following signal (included in ensemble) | `ewma.py` |
+| Model | Type | Purpose | Activation Threshold | Module |
+|-------|------|---------|---------------------|--------|
+| EWMA | Smoothing | Trend-following signal | Always (n ≥ 1) | `ewma.py` |
+| Ridge Regression | Linear | Cycle length prediction | n ≥ 3 cycles | `regression.py` |
+| Random Forest | Ensemble | Cycle length prediction | n ≥ 5 cycles | `regression.py` |
+| SVR | Kernel | Cycle length prediction (with StandardScaler) | n ≥ 10 cycles | `regression.py` |
 
 > **Note:** Emotional state classification uses a **rule-based** approach (no ML). See [Emotional State Classification](#emotional-state-classification).
+
+### Tiered Small-Data Strategy
+
+The ensemble adapts based on available data:
+
+| Data Size | Models Used | Rationale |
+|-----------|-------------|-----------|
+| n ≤ 2 | EWMA only | Not enough samples for ML training |
+| n = 3–4 | Ridge + EWMA | Ridge handles small samples well; RF/SVR would overfit |
+| n = 5–9 | Ridge + RF + EWMA | RF viable with 5+ samples; SVR scaling unreliable |
+| n ≥ 10 | Ridge + RF + SVR + EWMA | Full ensemble — all models have sufficient data |
 
 ### Ensemble Prediction
 
 `ensemble_predict(cycle_lengths)` in `regression.py`:
 
 1. Validates and filters cycle lengths (min 15, max 60 days)
-2. Trains Ridge, Random Forest, and SVR on the input cycle lengths
-3. Computes EWMA smoothed prediction as 4th signal
-4. Evaluates each model's MAE
-5. Computes **inverse-MAE weighted average** (better models get more weight)
-6. Clamps final prediction to biologically plausible range (15–60 days)
-7. Returns individual predictions, model metrics, and confidence spread
-8. Uses in-memory model cache (MD5-keyed, max 100 entries) for performance
+2. Determines tier based on data size
+3. Trains activated models (Ridge, RF, SVR based on tier)
+4. Computes EWMA smoothed prediction (always included)
+5. Evaluates each model's MAE (equal weights used when n < 5)
+6. Computes **inverse-MAE weighted average** (better models get more weight)
+7. Clamps final prediction to biologically plausible range (15–60 days)
+8. Computes confidence from model agreement: spread < 1.0 = high, < 2.0 = medium, else low
+9. Returns individual predictions, weights, metrics, and confidence tier
+10. Uses in-memory model cache (MD5-keyed, max 100 entries) for performance
 
 ### Feature Engineering
 
@@ -501,6 +810,21 @@ y[i] = cycle_lengths[i+1]
 - `mean_of_history`: Mean of all cycle lengths up to index i
 - `std_of_history`: Standard deviation of all cycle lengths up to index i
 - `trend`: Difference between the two most recent cycle lengths
+
+### Full Prediction Pipeline
+
+`run_full_prediction(user_profile, cycles)` in `cycles/services.py` orchestrates 10 steps:
+
+1. Prepare cycle data (validate + compute lengths)
+2. Run ensemble prediction (tiered)
+3. Compute predicted next start date, ovulation estimate, PMS window
+4. Compute confidence interval (CI = final ± 1.96 × σ)
+5. Evaluate all models (walk-forward MAE/RMSE)
+6. Save `Prediction` record to DB
+7. Save `ModelMetrics` record to DB
+8. Auto-create `Reminder` (7 days before predicted date)
+9. Auto-save phase-aware `Suggestion`
+10. Build individual model predictions dict and return full response
 
 ### Evaluation
 
@@ -522,29 +846,63 @@ y[i] = cycle_lengths[i+1]
 
 Also includes `run_from_db(user)` for Django shell integration and 3 built-in test datasets (`REGULAR_CYCLES`, `IRREGULAR_CYCLES`, `SMALL_DATA`).
 
+### Cycle Statistics (Equations 4.1–4.10)
+
+| Function | Equation | Description |
+|----------|----------|-------------|
+| `get_cycle_lengths(cycles)` | Eq 4.1: Ci = Start(i+1) − Start(i) | Cycle length computation (10–200 day filter) |
+| `mean_cycle_length(cycles)` | Eq 4.2: µ = (1/n) × ΣCi | Average cycle length |
+| `cycle_variability(cycles)` | Eq 4.3: σ = stdev(lengths) | Standard deviation (needs ≥ 3 cycles) |
+| `recent_trend(cycles)` | Eq 4.4: T = Cn − Cn−1 | Short-term directional change |
+| `variability_type(σ)` | Section 4.8 | Regular (≤2), Moderately Irregular (2–5), Irregular (>5) |
+| `confidence_interval(final, σ)` | Eq 4.10: CI = Cfinal ± 1.96σ | 95% confidence interval |
+
 ---
 
 ## Chatbot NLP
 
-### How It Works
+### Processing Pipeline
 
-1. **Intent corpus** (`knowledge.py` → `INTENT_CORPUS`): 7 categories with 5-8 phrase variations each
-2. **TF-IDF vectorization**: At module load, `_build_intent_index()` builds a TF-IDF matrix of all intent phrases
-3. **Cosine similarity**: User message is vectorized and compared against all intent phrases
-4. **Confidence threshold**: If max similarity ≥ 0.25, the matched intent is used; otherwise falls back to FAQ keyword search
-5. **Response generation**: Intent-specific handlers produce contextual responses
+The chatbot processes messages through 8 sequential steps:
 
-### Intent Categories
+1. **Emergency detection** (rule-based) — triggers immediate medical advice for terms like "severe pain", "heavy bleeding", "fainting"
+2. **Topic boundary check** — rejects off-topic queries; only responds to messages containing `MEDICAL_TERMS` vocabulary
+3. **TF-IDF intent detection** — n-grams (1,3) + cosine similarity against `INTENT_CORPUS`
+4. **Intent chaining** — for short follow-up messages (<15 chars), resolves intent from last `ChatMessage.intent` in DB
+5. **Medium confidence hedge** — if score is 0.35–0.60, prefixes response with "I think you're asking about..."
+6. **Intent handlers** — personalized responses with cycle data context
+7. **DB-driven FAQ fallback** — keyword matching against `FAQ_KNOWLEDGE` (admin-overridable)
+8. **Default fallback** — suggests rephrasing the question
 
-| Intent | Example Phrases |
-|--------|----------------|
-| `next_period` | "When is my next period?", "predict cycle date" |
-| `regularity` | "Is my cycle regular?", "cycle consistency" |
-| `confidence` | "How confident is the prediction?", "prediction accuracy" |
-| `average_cycle` | "What is my average cycle length?", "mean cycle" |
-| `mood_suggestions` | "Mood tips", "how to feel better" |
-| `variability` | "How variable is my cycle?", "cycle variation" |
-| `emotional_state` | "What is my emotional state?", "mood classification" |
+### Confidence Tiers
+
+| Tier | Score Range | Behavior |
+|------|------------|----------|
+| HIGH | > 0.60 | Direct answer |
+| MEDIUM | 0.35 – 0.60 | Hedged answer ("I think you're asking about...") |
+| LOW | < 0.35 | Falls back to FAQ keyword search |
+
+### Intent Categories (10 intents, ~100+ phrases)
+
+| Intent | Example Phrases | Handler |
+|--------|----------------|---------|
+| `next_period` | "When is my next period?", "predict cycle date" | Returns predicted date + confidence range |
+| `regularity` | "Is my cycle regular?", "cycle consistency" | Returns variability + classification |
+| `confidence` | "How confident is the prediction?", "prediction accuracy" | Returns 95% CI range |
+| `average_cycle` | "What is my average cycle length?", "mean cycle" | Returns mean + human interpretation |
+| `mood_suggestions` | "Mood tips", "how to feel better" | Returns daily suggestions from `infer_daily_suggestions()` |
+| `variability` | "How variable is my cycle?", "cycle variation" | Returns σ + classification + human interpretation |
+| `emotional_state` | "What is my emotional state?", "mood classification" | Classifies from latest DailyLog |
+| `greeting` | "hi", "hello", "hey" | Welcome message |
+| `pms_check` | "do i have pms", "am i in pms" | Returns PMS window status |
+| `thanks` | "thank you", "thanks" | Acknowledgment |
+| `logged_cycles` | "how many cycles have i logged" | Returns count + data sufficiency advice |
+
+### Knowledge Base
+
+- **FAQ_KNOWLEDGE**: 16 static keyword entries (normal cycle, mood swings, irregular cycle, cramps, PMS, ovulation, late/missed period, EWMA, how prediction works, variability, confidence interval, fatigue, headache, bloating, spotting)
+- **MEDICAL_TERMS**: ~40 topic-boundary terms
+- **EMERGENCY_TERMS**: 14 safety-critical terms (severe pain, heavy bleeding, fainting, hemorrhage, etc.)
 
 ### Adding New Intents
 
@@ -561,8 +919,8 @@ Also includes `run_from_db(user)` for Django shell integration and 3 built-in te
 We chose **rule-based classification** over ML because:
 
 1. **Matches our thesis** — No training data needed, works immediately for every user
-2. **More appropriate** — Emotions based on selected options don’t need complex ML
-3. **Consistent** — Follows our “small data learning” philosophy (ML is reserved for cycle prediction)
+2. **More appropriate** — Emotions based on selected options don't need complex ML
+3. **Consistent** — Follows our "small data learning" philosophy (ML is reserved for cycle prediction)
 4. **Transparent** — Users understand exactly why they got each classification
 5. **No cold start** — Works from the very first use, unlike ML which needs training data
 
@@ -606,18 +964,75 @@ Using ML here would:
 | 5 | 2+ positive emotions selected | positive | No — always `high` confidence |
 | 6 | No strong signal (default) | Phase-based | neutral/energetic/confident/focused |
 
+### Phase-Based Defaults (Rule 6)
+
+| Phase | Default State | Suggestion |
+|-------|--------------|------------|
+| Menstrual | neutral | Take it easy during your period. Rest if needed. |
+| Follicular | energetic | Good time for exercise and starting new projects! |
+| Ovulation | confident | Great time for socializing and communication! |
+| Luteal | focused | Good time for organizing and planning. |
+
 ### Insights Generation
 
 `get_insights(user_logs)` analyzes emotional history by cycle phase:
 - Requires 5+ logged entries to generate insights
 - Counts anxious/irritable occurrences per phase
-- Reports patterns when \>50% of logs in a phase show a specific emotion
+- Reports patterns when >50% of logs in a phase show a specific emotion
+
+---
+
+## Prediction Services
+
+### Daily Suggestion Engine
+
+`infer_daily_suggestions(user_profile, cycles)` in `predictions/services.py` combines 7 rule categories:
+
+| Rule | Source | Condition |
+|------|--------|-----------|
+| 1. Period reminder | `check_period_reminder()` | Period in 0–2 days |
+| 2. Period window | `predict_next_start_date()` | Predicted date ±1 day from today |
+| 3. PMS window | `get_pms_window()` | Currently within 7-day PMS window |
+| 4. Ovulation window | `estimate_ovulation_date()` | Ovulation date ±1 day from today |
+| 5. Mood + symptoms | Latest `DailyLog` | Mood-based (low/sad/irritable/happy/neutral) + symptom-based (headache, cramps, fatigue, bloating, acne) |
+| 6. Cycle phase | `get_current_cycle_phase()` | Phase-appropriate lifestyle tip |
+| 7. Variability insight | `cycle_variability()` | Warns if σ > 5 (irregular) or notes if σ ≤ 2 (regular) |
+
+Suggestions are saved to DB once per day with duplicate prevention.
+
+---
+
+## Reminder System
+
+### Reminder Types
+
+`generate_and_save_reminders()` in `reminders/services.py` creates 5 reminder types per prediction:
+
+| Type | Timing | Message |
+|------|--------|---------|
+| Ovulation | ~14 days before next period | Fertility window notification |
+| PMS window | 7 days before | Mood/symptom preparation |
+| 2-day before | 2 days before | Supply preparation reminder |
+| 1-day before | 1 day before | Period tomorrow reminder |
+| Same day | Day of predicted period | Period expected today |
+
+### Reminder Lifecycle
+
+1. **Auto-generated** on each prediction (old reminders for the prediction are deleted first)
+2. **Only future reminders created** (past dates skipped)
+3. **Listed** via `GET /reminders/all/` or `GET /cycles/reminders/`
+4. **Dismissed** via `POST /reminders/dismiss/` (sets status to "dismissed")
+5. **Today's alerts** via `GET /reminders/today/` (for urgent banners)
+
+### Email Notifications
+
+`send_suggestion_email()` sends emotional-state suggestions via Gmail SMTP when configured. Requires `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD` in `.env`.
 
 ---
 
 ## Training Notebook
 
-Located at `backend/ml/notebooks/model_training.ipynb`.
+Located at `ml/notebooks/model_training.ipynb`.
 
 ### Part 1: Cycle Prediction Models
 
@@ -678,33 +1093,38 @@ All variables are in `backend/.env`:
 | `backend/apps/users/views.py` | Modified | Added csrf/register/login/logout/me views |
 | `backend/apps/users/urls.py` | Created | Auth URL routing (5 endpoints) |
 | `backend/apps/users/models.py` | Modified | UserProfile with date_of_birth, height_cm, weight_kg |
-| `backend/apps/cycles/views.py` | Modified | Added create_cycle, delete_cycle views |
-| `backend/apps/cycles/urls.py` | Modified | Added add/, delete/ routes |
-| `backend/apps/cycles/models.py` | Modified | 8 models: CycleRecord, DailyLog, Prediction, ModelMetrics, Reminder, Suggestion, ChatMessage, EmotionalState |
-| `backend/apps/cycles/services.py` | Modified | Cycle stats functions (Eq 4.1–4.10) |
-| `backend/apps/ml_engine/regression.py` | Modified | Added RF, SVR, ensemble_predict, model caching, validation, clamping |
+| `backend/apps/cycles/views.py` | Rewritten | 11 view functions: user_cycles, create_cycle, delete_cycle, predict, dashboard, chart_data, model_comparison, daily_log, all_daily_logs, emotional_state, reminders |
+| `backend/apps/cycles/urls.py` | Rewritten | 11 URL patterns covering cycles, prediction, dashboard, charts, daily logs, emotional state, reminders |
+| `backend/apps/cycles/models.py` | Modified | 9 models: CycleRecord, DailyLog, Prediction, ModelMetrics, Reminder, Suggestion, ChatMessage (+ intent, confidence_score fields), EmotionalState |
+| `backend/apps/cycles/services.py` | Rewritten | Cycle stats (Eq 4.1–4.10), phase detection, ovulation/PMS estimation, EWMA series, run_full_prediction pipeline, model comparison, phase suggestions |
+| `backend/apps/predictions/views.py` | Rewritten | prediction_summary (delegates to run_full_prediction), prediction_history (NEW) |
+| `backend/apps/predictions/urls.py` | Simplified | summary/ + history/ only (daily-log & emotional-state moved to cycles/) |
+| `backend/apps/predictions/services.py` | Rewritten | infer_daily_suggestions (7 rule categories), duplicate-safe suggestion saving |
+| `backend/apps/reminders/views.py` | Rewritten | 4 views: reminder_status, all_reminders, todays_reminders, dismiss |
+| `backend/apps/reminders/urls.py` | Modified | Added all/, today/, dismiss/ routes |
+| `backend/apps/reminders/services.py` | Rewritten | check_period_reminder (ensemble-based), generate_and_save_reminders (5 types), get_all_reminders, get_todays_reminders, dismiss_reminder, send_suggestion_email |
+| `backend/apps/chatbot/views.py` | Modified | Returns intent + confidence in JSON response; persists with confidence_score |
+| `backend/apps/chatbot/services.py` | Rewritten | TF-IDF n-gram (1,3) engine, 8-step pipeline: emergency → boundary → intent → chaining → confidence → handlers → FAQ → fallback |
+| `backend/apps/chatbot/knowledge.py` | Rewritten | 10 intent categories (~100+ phrases), 16 FAQ entries, MEDICAL_TERMS (40 terms), EMERGENCY_TERMS (14 terms) |
+| `backend/apps/ml_engine/regression.py` | Rewritten | Tiered ensemble (EWMA-only → Ridge+EWMA → Ridge+RF+EWMA → full), EWMA weight computed from MAE (not hardcoded), clear_model_cache, tightened confidence thresholds |
 | `backend/apps/ml_engine/evaluation.py` | Modified | evaluate_model(model, cycle_lengths, scaler), evaluate_all_models |
-| `backend/apps/ml_engine/emotional_state.py` | Rewritten | Pure rule-based `EmotionalStateClassifier` (replaced Logistic Regression) |
+| `backend/apps/ml_engine/emotional_state.py` | Rewritten | Pure rule-based EmotionalStateClassifier (replaced Logistic Regression) |
 | `backend/apps/ml_engine/baseline_comparision.py` | Modified | Walk-forward validation, 6 methods, run_from_db, test datasets |
 | `backend/apps/ml_engine/ewma.py` | Modified | apply_ewma, ewma_series, alpha validation |
 | `backend/apps/ml_engine/saved_models/.gitkeep` | Created | Directory for trained .pkl model files |
-| `backend/apps/predictions/views.py` | Modified | Weighted ensemble prediction, daily log with auto emotional-state classification + email, emotional state endpoint |
-| `backend/apps/predictions/urls.py` | Modified | Added daily-log, emotional-state routes |
-| `backend/apps/predictions/services.py` | Created | Rule-based daily suggestion engine |
-| `backend/apps/chatbot/knowledge.py` | Modified | Added INTENT_CORPUS (7 intents) + FAQ_KNOWLEDGE (14 entries) |
-| `backend/apps/chatbot/services.py` | Modified | TF-IDF + cosine similarity NLP engine |
-| `backend/apps/reminders/services.py` | Modified | check_period_reminder, get_all_reminders, send_suggestion_email (Gmail SMTP) |
-| `backend/schema.sql` | Created | Raw PostgreSQL 9-table schema with indexes + CHECK constraints |
-| `backend/ml/notebooks/model_training.ipynb` | Created | Training notebook (prediction + emotional) |
+| `backend/apps/cycles/migrations/0006_chatmessage_intent.py` | Created | Added intent field to ChatMessage |
+| `backend/apps/cycles/migrations/0007_chatmessage_confidence_score.py` | Created | Added confidence_score field to ChatMessage |
+| `schema.sql` | Created | Raw PostgreSQL 9-table schema with indexes + CHECK constraints |
+| `ml/notebooks/model_training.ipynb` | Created | Training notebook (prediction + emotional) |
 | `requirements.txt` | Modified | Added django-cors-headers, joblib, requests, and other deps |
-| `frontend/src/api.js` | Created | API service layer with CSRF support (11 functions) |
+| `frontend/src/api.js` | Rewritten | 18 API functions: auth (5), cycles (5), daily log (2), emotional state (2), predictions (2), reminders (4), chatbot (1) |
 | `frontend/src/main.jsx` | Created | React Router, ProtectedRoute/GuestRoute, AuthProvider |
 | `frontend/src/context/AuthContext.jsx` | Created | Session auth state provider |
 | `frontend/src/pages/LoginPage.jsx` | Created | Login page |
 | `frontend/src/pages/RegisterPage.jsx` | Created | Registration page (with client-side validation) |
 | `frontend/src/App.jsx` | Modified | 4 tabs (Log, Insights, Recommendations, Chatbot); emotional state auto-classified inline on Log page |
-| `frontend/src/App.css` | Modified | Chatbot, emotional state, model comparison, auth styles |
+| `frontend/src/App.css` | Modified | Chatbot, emotional state, model comparison, auth, dashboard styles |
 
 ---
 
-*Documentation updated March 2026 to reflect all implemented upgrades.*
+*Documentation updated March 2026 to reflect all implemented upgrades including tiered ensemble prediction, chatbot NLP pipeline with intent chaining and emergency detection, full reminder system, daily log with auto-classification, cycle phase detection, and frontend API expansion.*
