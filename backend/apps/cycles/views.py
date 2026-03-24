@@ -21,7 +21,6 @@ import logging
 from datetime import timedelta, date as dt_date
 
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
 
 from core.decorators import api_login_required
 from .models import CycleRecord, DailyLog, Prediction, EmotionalState, Reminder
@@ -39,6 +38,10 @@ from .services import (
     get_pms_window,
     estimate_ovulation_date,
     predict_next_start_date,
+    save_log_and_emotion,
+    save_prediction_with_reminders,
+    delete_cycle_safe,
+    classify_emotional_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -354,7 +357,6 @@ def model_comparison(request):
 # ═══════════════════════════════════════════════════════════
 
 @api_login_required
-@csrf_exempt
 def daily_log(request):
     """
     GET  /cycles/daily-log/ → return today's log
@@ -408,11 +410,41 @@ def daily_log(request):
 
         # Classify emotional state and include in response
         emotional_state_data = None
+        email_status = None
         try:
-            from .services import classify_emotional_state
-            cycle_records = CycleRecord.objects.filter(user=profile).order_by("-start_date")
-            classification = classify_emotional_state(log, cycle_records)
-            emotional_state_data = classification
+            cycle_records = list(
+                CycleRecord.objects.filter(user=profile).order_by("start_date")
+            )
+            emotional_state_data = classify_emotional_state(log, cycle_records)
+
+            if emotional_state_data and emotional_state_data.get("classification"):
+                classification = emotional_state_data["classification"]
+
+                # Persist the classification so dashboard/next loads can show it.
+                EmotionalState.objects.update_or_create(
+                    user=profile,
+                    log_date=log.log_date,
+                    defaults={
+                        "cycle_day": int(emotional_state_data.get("cycle_day") or 14),
+                        "selected_emotions": emotional_state_data.get("selected_emotions", []),
+                        "predicted_state": classification.get("state", "neutral"),
+                        "subtype": classification.get("subtype", "") or "",
+                        "confidence_level": classification.get("confidence", "low") or "low",
+                        "suggestion": classification.get("suggestion", "") or "",
+                        "note": log.notes or "",
+                    },
+                )
+
+                # Email the daily suggestion only when the log is created.
+                if created:
+                    from apps.reminders.services import send_suggestion_email
+                    email_status = send_suggestion_email(
+                        request.user,
+                        classification.get("state", "neutral"),
+                        classification.get("suggestion", ""),
+                        emotional_state_data.get("phase"),
+                        emotional_state_data.get("cycle_day"),
+                    )
         except Exception as exc:
             logger.exception(
                 "Failed to classify emotional state for user %s on %s",
@@ -431,6 +463,7 @@ def daily_log(request):
                 "symptoms":  log.symptoms,
             },
             "emotional_state": emotional_state_data,
+            "email_status": email_status,
         })
 
     return JsonResponse({"error": "GET or POST required."}, status=405)
@@ -473,7 +506,6 @@ def all_daily_logs(request):
 # ═══════════════════════════════════════════════════════════
 
 @api_login_required
-@csrf_exempt
 def emotional_state(request):
     """
     GET  /cycles/emotional-state/ → latest emotional state
@@ -546,7 +578,6 @@ def emotional_state(request):
 # ═══════════════════════════════════════════════════════════
 
 @api_login_required
-@csrf_exempt
 def reminders(request):
     """
     GET  /cycles/reminders/         → list pending reminders
@@ -559,12 +590,33 @@ def reminders(request):
             user=profile, status="pending"
         ).order_by("reminder_date")
 
-        data = [{
-            "id": r.id,
-            "reminder_text": r.reminder_text,
-            "reminder_date": str(r.reminder_date),
-            "status": r.status,
-        } for r in pending]
+        def _infer_reminder_type(text):
+            t = (text or "").lower()
+            if "ovulation window" in t:
+                return "ovulation"
+            if "pms window" in t:
+                return "pms-window"
+            if "expected in 2 days" in t:
+                return "2-day-before"
+            if "expected tomorrow" in t:
+                return "1-day-before"
+            if "expected today" in t:
+                return "same-day"
+            return "period"
+
+        data = []
+        today = dt_date.today()
+        for r in pending:
+            days_until = (r.reminder_date - today).days
+            data.append({
+                "id": r.id,
+                "message": r.reminder_text,
+                "reminder_type": _infer_reminder_type(r.reminder_text),
+                "reminder_date": str(r.reminder_date),
+                "status": r.status,
+                "dismissed": r.status != "pending",
+                "days_until": days_until,
+            })
 
         return JsonResponse({"reminders": data})
 
@@ -582,3 +634,6 @@ def reminders(request):
             return JsonResponse({"error": "Reminder not found."}, status=404)
 
     return JsonResponse({"error": "GET or POST required."}, status=405)
+
+
+

@@ -11,7 +11,6 @@ Endpoints:
 import json
 import logging
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
 
 from core.decorators import api_login_required
 from apps.cycles.models import CycleRecord
@@ -78,7 +77,6 @@ def todays_reminders(request):
 
 
 @api_login_required
-@csrf_exempt
 def dismiss(request):
     """
     POST /reminders/dismiss/

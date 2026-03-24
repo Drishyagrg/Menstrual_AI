@@ -445,7 +445,12 @@ export default function App() {
         { date: logDate, symptoms: selSymptoms, mood, energy, notes }]);
       // Backend returns emotional_state classification inline with daily log save
       if (r.emotional_state?.classification) setEmotionResult(r.emotional_state);
-      showToast("Check-in saved ✓");
+      const emailStatus = r.email_status?.status;
+      if (emailStatus === "sent") {
+        showToast("Check-in saved ✓ Email sent ✓");
+      } else {
+        showToast("Check-in saved ✓");
+      }
     } catch (e) {
       showToast(e.message || "Failed to save", "error");
     }

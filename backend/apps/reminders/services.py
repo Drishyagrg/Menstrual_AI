@@ -213,13 +213,13 @@ def send_suggestion_email(user, emotional_state, suggestion, phase, cycle_day):
             "No email address for user %s — skipping suggestion email.",
             user.username
         )
-        return
+        return {"status": "skipped", "reason": "no_user_email"}
 
     if not getattr(settings, "EMAIL_HOST_USER", None):
         logger.warning(
             "EMAIL_HOST_USER not configured in settings — skipping suggestion email."
         )
-        return
+        return {"status": "skipped", "reason": "email_not_configured"}
 
     subject = f"🌸 Your Daily Wellness Suggestion — {emotional_state.title()}"
 
@@ -245,9 +245,11 @@ def send_suggestion_email(user, emotional_state, suggestion, phase, cycle_day):
             fail_silently=False,
         )
         logger.info("Suggestion email sent to %s", user.email)
+        return {"status": "sent", "to": user.email}
     except Exception as exc:
         # Log but DO NOT re-raise — email failure should never break the daily log save
         logger.error(
             "Failed to send suggestion email to %s: %s",
             user.email, exc
         )
+        return {"status": "failed", "reason": "smtp_send_error"}

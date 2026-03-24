@@ -18,8 +18,9 @@ Fixes & additions over original:
 import statistics
 import logging
 from datetime import timedelta, date
-
+from django.db import transaction
 import numpy as np
+
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,88 @@ def get_current_cycle_phase(cycles):
         phase = "luteal"
 
     return phase, cycle_day
+
+
+def classify_emotional_state(log, cycle_records):
+    """
+    Classify emotional state for a given `DailyLog` using the rule-based engine.
+
+    Returns a structure matching the frontend expectations:
+      - `classification`: { state, subtype, confidence, suggestion }
+      - `phase`: cycle phase name
+      - `cycle_day`: int
+      - `selected_emotions`: list of emotions fed into the classifier
+    """
+    # Import here to avoid import-time coupling across Django apps.
+    from apps.ml_engine.emotional_state import EmotionalStateClassifier
+
+    log_date = getattr(log, "log_date", None) or date.today()
+
+    # Determine the most recent cycle start on/before the log date.
+    last_start = None
+    for c in cycle_records or []:
+        if getattr(c, "start_date", None) and c.start_date <= log_date:
+            last_start = c.start_date
+
+    if last_start is None:
+        cycle_day = 14  # safe default
+    else:
+        cycle_day = (log_date - last_start).days + 1
+        cycle_day = max(1, min(int(cycle_day), 35))
+
+    phase = EmotionalStateClassifier.get_phase(cycle_day)
+
+    mood = getattr(log, "mood", None) or "neutral"
+    energy = getattr(log, "energy", 5)
+    intensity = getattr(log, "intensity", 0)
+    notes = getattr(log, "notes", "") or ""
+
+    # Map DailyLog mood to classifier emotion keys.
+    mood_map = {
+        "happy": ["happy"],
+        "neutral": [],
+        "low": ["sad"],
+        "sad": ["sad"],
+        "irritable": ["irritable"],
+    }
+    selected_emotions = list(mood_map.get(mood, []))
+
+    # Symptoms arrive from the frontend as a list like ["Cramps", "Fatigue", ...].
+    symptoms = getattr(log, "symptoms", []) or []
+    if isinstance(symptoms, dict):
+        symptoms = [k for k, v in symptoms.items() if v]
+    symptoms_lower = {str(s).lower() for s in symptoms if s}
+
+    # Heuristics to enrich selected emotions from numeric fields/symptoms.
+    if int(energy) <= 3 or "fatigue" in symptoms_lower:
+        selected_emotions.append("tired")
+    if int(intensity) >= 6 or "cramps" in symptoms_lower:
+        selected_emotions.append("stressed")
+    if "mood swings" in symptoms_lower:
+        selected_emotions.append("worried")
+
+    # De-duplicate while preserving order.
+    seen = set()
+    selected_emotions = [e for e in selected_emotions if not (e in seen or seen.add(e))]
+
+    result = EmotionalStateClassifier.classify(
+        cycle_day=cycle_day,
+        selected_emotions=selected_emotions,
+        custom_note=notes,
+    )
+
+    return {
+        "classification": {
+            "state": result.get("state", "neutral"),
+            "subtype": result.get("subtype", ""),
+            "confidence": result.get("confidence", "low"),
+            "suggestion": result.get("suggestion", ""),
+            "reason": result.get("reason", ""),
+        },
+        "phase": phase,
+        "cycle_day": cycle_day,
+        "selected_emotions": selected_emotions,
+    }
 
 
 # ═══════════════════════════════════════════════════════════
@@ -407,3 +490,148 @@ def run_model_comparison(cycles):
     cycle_lengths = prepare_cycle_data(cycles)
     results = run_comparison(cycle_lengths, label=f"User Data ({len(cycles)} cycles)")
     return results
+
+"""
+ACID-safe wrappers for Flowcare's critical write operations.
+
+
+Why @transaction.atomic?
+  ATOMIC_REQUESTS=True covers the whole request, but these wrappers make the
+  intent explicit and also protect calls made from management commands,
+  background tasks, or tests that run outside an HTTP request.
+"""
+
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Save daily log + emotional state together (all-or-nothing)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@transaction.atomic
+def save_log_and_emotion(profile, log_date, log_data, emotion_result, cycle_day):
+    """
+    Saves DailyLog and EmotionalState in one atomic transaction.
+
+    If the EmotionalState save fails (e.g. DB constraint), the DailyLog
+    is also rolled back — the DB never has a log without its emotion record.
+
+    Usage in views.py:
+        from .services import save_log_and_emotion
+        save_log_and_emotion(profile, log_date, log_data, result, cycle_day)    """
+    from .models import DailyLog, EmotionalState
+
+    symptoms = log_data.get("symptoms", [])
+    if isinstance(symptoms, dict):
+        symptoms = [k for k, v in symptoms.items() if v]
+
+    log, created = DailyLog.objects.update_or_create(
+        user=profile,
+        log_date=log_date,
+        defaults={
+            "mood":      log_data.get("mood", "neutral"),
+            "energy":    int(log_data.get("energy", 5)),
+            "intensity": int(log_data.get("intensity", 0)),
+            "symptoms":  symptoms,
+            "notes":     log_data.get("notes", ""),
+        }
+    )
+
+    EmotionalState.objects.update_or_create(
+        user=profile,
+        log_date=log_date,
+        defaults={
+            "cycle_day":        cycle_day,
+            "selected_emotions": [log_data.get("mood", "neutral")],
+            "predicted_state":  emotion_result["state"],
+            "subtype":          emotion_result.get("subtype", ""),
+            "confidence_level": emotion_result.get("confidence", "low"),
+            "suggestion":       emotion_result.get("suggestion", ""),
+            "note":             log_data.get("notes", ""),
+        }
+    )
+
+    return log, created
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. Save prediction + metrics + reminders together (all-or-nothing)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@transaction.atomic
+def save_prediction_with_reminders(profile, prediction_data):
+    """
+    Saves Prediction, ModelMetrics, and 3 Reminders atomically.
+
+    If reminder creation fails, the Prediction is rolled back too.
+    You never get a Prediction with no reminders, or reminders pointing
+    to a non-existent Prediction.
+
+    prediction_data keys:
+        predicted_cycle_length, predicted_next_start_date,
+        lower_confidence_bound, upper_confidence_bound,
+        mae, rmse, training_data_size
+    """
+
+    from .models import Prediction, ModelMetrics, Reminder
+
+    # Delete old pending reminders so they don't pile up
+    old_predictions = Prediction.objects.filter(user=profile).order_by("-created_at")
+    if old_predictions.exists():
+        Reminder.objects.filter(
+            user=profile,
+            prediction__in=old_predictions,
+            status="pending"
+        ).delete()
+
+    # Save prediction
+    prediction = Prediction.objects.create(
+        user=profile,
+        predicted_cycle_length=prediction_data["predicted_cycle_length"],
+        predicted_next_start_date=prediction_data["predicted_next_start_date"],
+        lower_confidence_bound=prediction_data["lower_confidence_bound"],
+        upper_confidence_bound=prediction_data["upper_confidence_bound"],
+        mae=prediction_data.get("mae"),
+        rmse=prediction_data.get("rmse"),
+    )
+
+    # Save model metrics
+    if prediction_data.get("mae") and prediction_data.get("rmse"):
+        ModelMetrics.objects.create(
+            prediction=prediction,
+            mae=prediction_data["mae"],
+            rmse=prediction_data["rmse"],
+            training_data_size=prediction_data.get("training_data_size", 0),
+        )
+
+    # Save 3 reminders (R1, R2, R3 per Section 4.9)
+    next_date = prediction_data["predicted_next_start_date"]
+    reminders = [
+        (next_date - timedelta(days=2), "Your period is expected in 2 days. Take care."),
+        (next_date - timedelta(days=1), "Your period is expected tomorrow. Prepare accordingly."),
+        (next_date,                     "Your period is expected today. Stay comfortable."),
+    ]
+    for r_date, r_text in reminders:
+        Reminder.objects.create(
+            user=profile,
+            prediction=prediction,
+            reminder_date=r_date,
+            reminder_text=r_text,
+        )
+
+    return prediction
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. Delete cycle + cascade safely
+# ─────────────────────────────────────────────────────────────────────────────
+
+@transaction.atomic
+def delete_cycle_safe(profile, start_date):
+    """
+    Deletes a cycle record by start_date.
++   Returns the count of deleted records.
+    """
+    from .models import CycleRecord
+    deleted, _ = CycleRecord.objects.filter(user=profile, start_date=start_date).delete()
+    return deleted
