@@ -52,10 +52,10 @@ export async function register(username, email, password, extra = {}) {
     body: JSON.stringify({ username, email, password, ...extra }),
   });
 }
-export async function login(username, password) {
+export async function login(email, password) {
   return apiFetch("/auth/login/", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ email, password }),
   });
 }
 export async function logout() {
@@ -63,6 +63,19 @@ export async function logout() {
 }
 export async function getMe() {
   return apiFetch("/auth/me/");
+}
+export async function forgotPassword(email) {
+  return apiFetch("/auth/forgot-password/", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(uid, token, password) {
+  return apiFetch("/auth/reset-password/", {
+    method: "POST",
+    body: JSON.stringify({ uid, token, password }),
+  });
 }
 
 /* ── Cycles ────────────────────────────────────────────── */

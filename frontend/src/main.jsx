@@ -5,6 +5,7 @@ import './index.css'
 import App from './App.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
+import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
 
 function ProtectedRoute({ children }) {
@@ -28,6 +29,7 @@ createRoot(document.getElementById('root')).render(
         <Routes>
           <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
           <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
+          <Route path="/reset-password/:uid/:token" element={<GuestRoute><ResetPasswordPage /></GuestRoute>} />
           <Route path="/*" element={<ProtectedRoute><App /></ProtectedRoute>} />
         </Routes>
       </AuthProvider>

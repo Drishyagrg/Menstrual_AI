@@ -6,6 +6,7 @@
 
 ## Table of Contents
 
+0. [Architecture Documentation Pack (Canonical)](#architecture-documentation-pack-canonical)
 1. [Project Overview](#project-overview)
 2. [Architecture](#architecture)
 3. [Upgrades Summary](#upgrades-summary)
@@ -18,9 +19,28 @@
 10. [Emotional State Classification](#emotional-state-classification)
 11. [Prediction Services](#prediction-services)
 12. [Reminder System](#reminder-system)
-13. [Training Notebook](#training-notebook)
-14. [Environment Variables](#environment-variables)
-15. [File-by-File Changelog](#file-by-file-changelog)
+13. [Environment Variables](#environment-variables)
+14. [File-by-File Changelog](#file-by-file-changelog)
+
+---
+
+## Architecture Documentation Pack (Canonical)
+
+The following documents are the canonical architecture set and should be used as the primary source of truth for architectural interpretation:
+
+- `docs/ARCHITECTURE_EXECUTIVE.md` (panel/supervisor narrative, risk posture, implementation-vs-planned)
+- `docs/ARCHITECTURE_TECHNICAL.md` (deep architecture map, ownership, request flows, mismatch register)
+- `docs/AI_AGENT_HANDBOOK.md` (agent edit map, invariants, troubleshooting pathways)
+- `docs/DIAGRAMS.md` (Mermaid context/container/flow/lifecycle diagrams)
+- `API_CONTRACT.md` (endpoint contract reference)
+
+### Supersession Note
+
+To avoid conflicting guidance:
+
+- Treat the architecture docs above as canonical for architecture decisions and module ownership.
+- Keep this `DOCUMENTATION.md` as a broad project overview, setup guide, and high-level feature reference.
+- If any architecture detail here conflicts with `ARCHITECTURE_TECHNICAL.md`, prefer the technical architecture doc and update this file in the next doc pass.
 
 ---
 
@@ -52,7 +72,7 @@ Mentrual_AI/
 │   │   ├── reminders/     # Reminder status, all/today/dismiss APIs, email service
 │   │   ├── chatbot/       # NLP chatbot (TF-IDF n-gram + cosine similarity + intent chaining)
 │   │   └── ml_engine/     # ML models (Ridge, RF, SVR, EWMA) + rule-based emotional classifier
-│   ├── ml/notebooks/      # Jupyter training notebook
+│   ├── (top-level training notebooks removed — see `backend/apps/ml_engine/`)
 │   ├── schema.sql         # Raw PostgreSQL CREATE TABLE statements
 │   └── .env               # Environment variables
 ├── frontend/
@@ -98,11 +118,15 @@ main.jsx (BrowserRouter + AuthProvider)
 
 ### Model Centralization
 
-All Django models are defined in `cycles/models.py` (9 models total). The `predictions/models.py`, `reminders/models.py`, and `chatbot/models.py` files are empty placeholders.
+Core domain models are centralized in `cycles/models.py`. Note that `chatbot/models.py` now contains an `FAQ` model for DB-driven chatbot knowledge overrides.
+
+For authoritative model ownership and exceptions, refer to `docs/ARCHITECTURE_TECHNICAL.md`.
 
 ### Endpoint Centralization
 
 Daily logs, emotional state, and reminders are served from `cycles/` URLs (not `predictions/`). The `predictions/` app only provides `summary/` and `history/` endpoints, delegating to `cycles/services.run_full_prediction()`.
+
+For endpoint behavior details and reconciliation notes, refer to `API_CONTRACT.md` and `docs/ARCHITECTURE_TECHNICAL.md`.
 
 ---
 
@@ -1030,28 +1054,9 @@ Suggestions are saved to DB once per day with duplicate prevention.
 
 ---
 
-## Training Notebook
+## Training Notebooks
 
-Located at `ml/notebooks/model_training.ipynb`.
-
-### Part 1: Cycle Prediction Models
-
-- Uses synthetic or real cycle data (CSV path configurable)
-- Trains Ridge, Random Forest, SVR
-- Shows comparison table (MAE, RMSE per model)
-- Walk-forward validation chart
-
-### Part 2: Emotional State Classification
-
-> **Note:** Part 2 of the notebook is no longer needed. Emotional state classification is now fully rule-based (no training required). The notebook can still be used for experimentation, but the production system does not use any trained emotional model.
-
-### Using Real Data
-
-Replace the synthetic data cells with:
-
-```python
-df = pd.read_csv("path/to/your_data.csv")
-```
+Top-level training notebooks were removed from the repository. Production ML code and inference live under `backend/apps/ml_engine/`. If you maintained any local notebooks for experimentation, move them to a separate archives folder outside this repo.
 
 ---
 
@@ -1115,7 +1120,7 @@ All variables are in `backend/.env`:
 | `backend/apps/cycles/migrations/0006_chatmessage_intent.py` | Created | Added intent field to ChatMessage |
 | `backend/apps/cycles/migrations/0007_chatmessage_confidence_score.py` | Created | Added confidence_score field to ChatMessage |
 | `schema.sql` | Created | Raw PostgreSQL 9-table schema with indexes + CHECK constraints |
-| `ml/notebooks/model_training.ipynb` | Created | Training notebook (prediction + emotional) |
+| (top-level training notebooks removed) | Removed | Training notebooks moved/removed; production ML code lives under `backend/apps/ml_engine/` |
 | `requirements.txt` | Modified | Added django-cors-headers, joblib, requests, and other deps |
 | `frontend/src/api.js` | Rewritten | 18 API functions: auth (5), cycles (5), daily log (2), emotional state (2), predictions (2), reminders (4), chatbot (1) |
 | `frontend/src/main.jsx` | Created | React Router, ProtectedRoute/GuestRoute, AuthProvider |

@@ -14,8 +14,8 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, []);
 
-  async function loginUser(username, password) {
-    await apiLogin(username, password);
+  async function loginUser(email, password) {
+    await apiLogin(email, password);
     const profile = await getMe();
     setUser(profile);
     return profile;

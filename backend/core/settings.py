@@ -154,7 +154,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 CORS_ALLOWED_ORIGINS = os.getenv(
     "CORS_ALLOWED_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173"
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"
 ).split(",")
 
 CORS_ALLOW_CREDENTIALS = True  # required for session cookies to be sent cross-origin
@@ -168,7 +168,7 @@ CORS_ALLOW_CREDENTIALS = True  # required for session cookies to be sent cross-o
 #   CSRF = what origins Django trusts for state-changing requests (POST/PUT/DELETE)
 CSRF_TRUSTED_ORIGINS = os.getenv(
     "CSRF_TRUSTED_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173"
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"
 ).split(",")
 
 CSRF_COOKIE_SAMESITE = "Lax"
@@ -229,3 +229,6 @@ EMAIL_USE_TLS    = os.getenv("EMAIL_USE_TLS", "True").lower() in ("true", "1", "
 EMAIL_HOST_USER  = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "noreply@flowcare.app")
+
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
