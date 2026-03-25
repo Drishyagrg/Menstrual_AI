@@ -4,8 +4,10 @@
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/auth/csrf/` | No | Set CSRF cookie |
-| POST | `/auth/register/` | No | Create account → `{ status, user_id, username }` |
-| POST | `/auth/login/` | No | Login → `{ status, user_id, username }` |
+| POST | `/auth/register/` | No | Create account (email required) → `{ status, user_id, email }` |
+| POST | `/auth/login/` | No | Login with email → `{ status, user_id, email }` |
+| POST | `/auth/forgot-password/` | No | Request password reset (sends email) |
+| POST | `/auth/reset-password/` | No | Submit new password using `uid` + `token` from email |
 | POST | `/auth/logout/` | Yes | Logout |
 | GET | `/auth/me/` | Yes | Current user info + profile |
 

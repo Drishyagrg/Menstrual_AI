@@ -248,8 +248,9 @@ For endpoint behavior details and reconciliation notes, refer to `API_CONTRACT.m
 
 - `main.jsx` — React Router with `ProtectedRoute` and `GuestRoute` guards
 - `context/AuthContext.jsx` — Session-based auth state provider
-- `pages/LoginPage.jsx` — Login form (username + password)
+- `pages/LoginPage.jsx` — Login form (email + password)
 - `pages/RegisterPage.jsx` — Registration form (username, email, password, confirm password, date of birth)
+ - `pages/ResetPasswordPage.jsx` — Password reset UI (link from email)
 - `api.js` — **18 exported API functions** covering auth, cycles, daily logs, emotional state, predictions, reminders, and chatbot
 - `App.jsx` — 4 tabs: Log, Insights, Recommendations, Chatbot (emotional state auto-classified on daily log save, shown inline on Log page)
 - Dual storage: `localStorage` (`periodTracker_v3`) + backend DB hydration on mount
@@ -387,29 +388,41 @@ All endpoints except CSRF/register/login use session-based authentication via `@
 | Method | Endpoint | Description | Auth |
 |--------|----------|-------------|------|
 | GET | `/auth/csrf/` | Set CSRF cookie | No |
-| POST | `/auth/register/` | Create account (csrf_exempt) | No |
-| POST | `/auth/login/` | Login — username + password (csrf_exempt) | No |
+| POST | `/auth/register/` | Create account (csrf_exempt) — email required | No |
+| POST | `/auth/login/` | Login — email + password (csrf_exempt) | No |
+| POST | `/auth/forgot-password/` | Request password reset (sends email) | No |
+| POST | `/auth/reset-password/` | Reset password (submit uid + token + new password) | No |
 | POST | `/auth/logout/` | Logout | Yes |
 | GET | `/auth/me/` | Current user info + profile | Yes |
 
 **Register request:**
 ```json
-{ "username": "alice", "password": "securepass123" }
+{ "username": "alice", "email": "alice@example.com", "password": "securepass123" }
 ```
 
 **Register response:**
 ```json
-{ "status": "registered", "user_id": 1, "username": "alice" }
+{ "status": "registered", "user_id": 1, "email": "alice@example.com" }
 ```
 
 **Login request:**
 ```json
-{ "username": "alice", "password": "securepass123" }
+{ "email": "alice@example.com", "password": "securepass123" }
 ```
 
 **Login response:**
 ```json
-{ "status": "logged_in", "user_id": 1, "username": "alice" }
+{ "status": "logged_in", "user_id": 1, "email": "alice@example.com" }
+```
+
+**Forgot password (request reset):**
+```json
+{ "email": "alice@example.com" }
+```
+
+**Reset password (submit new password):**
+```json
+{ "uid": "<uid_from_email>", "token": "<token_from_email>", "password": "newsecurepass" }
 ```
 
 ### Cycles
@@ -1095,7 +1108,7 @@ All variables are in `backend/.env`:
 | `backend/core/decorators.py` | Created | `api_login_required` decorator (401 JSON, auto-creates UserProfile) |
 | `backend/.env` | Created | Environment variables |
 | `backend/core/urls.py` | Modified | Added auth, cycles, predictions, reminders, chatbot URL includes |
-| `backend/apps/users/views.py` | Modified | Added csrf/register/login/logout/me views |
+| `backend/apps/users/views.py` | Modified | Added csrf/register/login/logout/me views; added email-based login and password reset endpoints (`forgot_password`, `reset_password`) |
 | `backend/apps/users/urls.py` | Created | Auth URL routing (5 endpoints) |
 | `backend/apps/users/models.py` | Modified | UserProfile with date_of_birth, height_cm, weight_kg |
 | `backend/apps/cycles/views.py` | Rewritten | 11 view functions: user_cycles, create_cycle, delete_cycle, predict, dashboard, chart_data, model_comparison, daily_log, all_daily_logs, emotional_state, reminders |

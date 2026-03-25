@@ -2,6 +2,8 @@
 
 This pack provides Mermaid diagrams aligned with current implementation.
 
+Note: top-level training notebooks (`ml/notebooks`) were removed from the repository; ML components shown here map to `backend/apps/ml_engine/`.
+
 ## 1) System Context
 
 ```mermaid

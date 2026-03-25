@@ -10,6 +10,7 @@ This handbook is an execution guide for AI agents making code changes in this re
 - Frontend root: `frontend/`
 - Core docs: `docs/`, `API_CONTRACT.md`
 - Primary domain ownership: `backend/apps/cycles/`
+ - Note: top-level `ml/` training notebooks were removed; production ML code is under `backend/apps/ml_engine/`.
 
 ## First 10 Minutes Workflow
 
@@ -25,6 +26,7 @@ This handbook is an execution guide for AI agents making code changes in this re
 
 - Backend: `backend/apps/users/views.py`, `backend/apps/users/urls.py`, `backend/core/decorators.py`, `backend/core/settings.py`
 - Frontend: `frontend/src/context/AuthContext.jsx`, `frontend/src/main.jsx`, `frontend/src/api.js`
+	- Note: authentication uses **email** for login/register. Password reset endpoints `forgot-password` and `reset-password` are implemented in `backend/apps/users/views.py` and exposed under `/auth/`.
 
 ### Cycle CRUD and Dashboard
 

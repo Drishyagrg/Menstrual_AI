@@ -9,6 +9,8 @@ This document reflects the current repository implementation across:
 - `frontend/src`
 - Existing docs (`docs/DOCUMENTATION.md`, `API_CONTRACT.md`)
 
+Note: top-level training notebooks were removed from the repository; production ML code and utilities now live under `backend/apps/ml_engine/`.
+
 It is intended as an implementation-facing architecture map and should be updated with code changes.
 
 ## System Topology
@@ -36,6 +38,7 @@ It is intended as an implementation-facing architecture map and should be update
 ### Domain Apps (`backend/apps`)
 
 - `users`: auth endpoints (`csrf`, `register`, `login`, `logout`, `me`).
+   - Note: `register` and `login` are email-based; password reset endpoints (`forgot-password`, `reset-password`) send tokenized links and are implemented here.
 - `cycles`: primary domain models and broad API surface (cycles, dashboard, daily logs, emotional state, reminders facade).
 - `predictions`: summary/history endpoints delegating to cycle-domain orchestration.
 - `reminders`: standalone reminder status/list/today/dismiss APIs and email utility.

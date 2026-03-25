@@ -26,6 +26,9 @@ This delivers value in three forms:
 - **Frontend:** React SPA (`frontend/src`) with route guards and session bootstrap via `AuthContext`.
 - **API Layer:** Django project (`backend/core`) exposing domain endpoints under `auth`, `cycles`, `predictions`, `reminders`, and `chatbot`.
 - **Core Domain Logic:** concentrated in `cycles/services.py`, `ml_engine`, `reminders/services.py`, and `chatbot/services.py`.
+ - **Core Domain Logic:** concentrated in `cycles/services.py`, `ml_engine`, `reminders/services.py`, and `chatbot/services.py`.
+
+Note: top-level training notebooks were removed from the repository; production ML code and inference live under `backend/apps/ml_engine/`.
 - **Data Layer:** PostgreSQL through Django ORM; primary business entities are centralized in `cycles/models.py`.
 - **Security Model:** cookie-backed session auth + CSRF + CORS allowlist with credentials.
 
