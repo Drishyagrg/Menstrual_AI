@@ -1,16 +1,4 @@
-"""
-Chatbot Service — Fully Upgraded NLP Engine.
-
-Upgrades applied:
-1. TF-IDF with n-grams (1,3) + stop words — phrase-aware matching
-2. Multi-level confidence scoring (High / Medium / Low tiers)
-3. Topic boundary detection — rejects off-topic queries
-4. Emergency detection — safety-first rule layer
-5. DB-driven FAQ knowledge base (admin-configurable)
-6. Confidence score persisted to ChatMessage for analytics
-7. Personalized responses — interprets numbers with human meaning
-8. Intent chaining — context memory for short follow-ups
-"""
+"""Chatbot intent detection and response generation."""
 
 import numpy as np
 from datetime import date
@@ -33,11 +21,6 @@ from apps.cycles.services import (
 )
 from apps.predictions.services import infer_daily_suggestions
 
-
-# ════════════════════════════════════════════════════════
-# 1. TF-IDF Intent Matching Engine — n-gram upgraded
-# ════════════════════════════════════════════════════════
-
 def _build_intent_index():
     """
     Build TF-IDF vectorizer from the intent corpus at module load.
@@ -51,17 +34,13 @@ def _build_intent_index():
             all_phrases.append(phrase.lower())
             intent_labels.append(intent_key)
 
-    # n-grams (1,3) means single words AND 2-3 word phrases are matched
-    # e.g. "missed period", "late period", "confidence range" match as phrases
     vectorizer = TfidfVectorizer(ngram_range=(1, 3), stop_words='english')
     tfidf_matrix = vectorizer.fit_transform(all_phrases)
     return vectorizer, tfidf_matrix, intent_labels
 
 
-# Pre-build on module import (fast — small corpus)
 _VECTORIZER, _TFIDF_MATRIX, _INTENT_LABELS = _build_intent_index()
 
-# ─── Confidence Tiers ────────────────────────────────────
 HIGH_CONFIDENCE   = 0.60   # Direct answer
 MEDIUM_CONFIDENCE = 0.35   # Answer with "I think you're asking about..."
 LOW_CONFIDENCE    = 0.35   # Below this → fallback
@@ -86,11 +65,6 @@ def detect_intent(message):
         return _INTENT_LABELS[best_idx], round(best_score, 3)
     return None, 0.0
 
-
-# ════════════════════════════════════════════════════════
-# 2. Topic Boundary Detection
-# ════════════════════════════════════════════════════════
-
 def _is_on_topic(message):
     """
     Check if message relates to menstrual health topics.
@@ -104,11 +78,6 @@ BOUNDARY_RESPONSE = (
     "I specialise in menstrual health and cycle tracking. "
     "Ask me about your period, predictions, PMS, mood patterns, or cycle regularity."
 )
-
-
-# ════════════════════════════════════════════════════════
-# 3. Emergency Detection
-# ════════════════════════════════════════════════════════
 
 def _check_emergency(message):
     """
@@ -124,11 +93,6 @@ def _check_emergency(message):
         )
     return None
 
-
-# ════════════════════════════════════════════════════════
-# 4. DB-Driven FAQ Loader
-# ════════════════════════════════════════════════════════
-
 def _load_faq_knowledge():
     """
     Load FAQ entries from DB (FAQ model) if available.
@@ -139,15 +103,10 @@ def _load_faq_knowledge():
         from apps.chatbot.models import FAQ
         db_faqs = {faq.question.lower(): faq.answer for faq in FAQ.objects.all()}
         if db_faqs:
-            return {**FAQ_KNOWLEDGE, **db_faqs}  # DB entries override static ones
+            return {**FAQ_KNOWLEDGE, **db_faqs}
     except Exception:
         pass
     return FAQ_KNOWLEDGE
-
-
-# ════════════════════════════════════════════════════════
-# 5. Context Memory (Intent Chaining)
-# ════════════════════════════════════════════════════════
 
 def _get_last_intent(user_profile):
     """
@@ -163,11 +122,6 @@ def _get_last_intent(user_profile):
         return last_msg.intent
     return None
 
-
-# ════════════════════════════════════════════════════════
-# 6. Confidence Interval Helper
-# ════════════════════════════════════════════════════════
-
 def _get_confidence_info(cycles):
     """Compute confidence interval from cycle data."""
     from apps.ml_engine.regression import prepare_cycle_data
@@ -180,11 +134,6 @@ def _get_confidence_info(cycles):
         return None, None
     lower, upper = confidence_interval(mean, std_dev)
     return lower, upper
-
-
-# ════════════════════════════════════════════════════════
-# 7. Personalized Response Helpers
-# ════════════════════════════════════════════════════════
 
 def _humanize_variability(var):
     """Convert raw variability number into human-readable interpretation."""
@@ -215,49 +164,26 @@ def _humanize_mean(mean):
     else:
         return "That's within the normal range (21–35 days)."
 
-
-# ════════════════════════════════════════════════════════
-# 8. Main Chatbot Response
-# ════════════════════════════════════════════════════════
-
 def chatbot_response(message, user):
-    """
-    Fully upgraded context-aware NLP Chatbot.
-
-    Processing pipeline:
-      Step 1 → Emergency detection (rule-based, before NLP)
-      Step 2 → Topic boundary check
-      Step 3 → Intent detection (TF-IDF + n-grams + cosine similarity)
-      Step 4 → Context memory for short follow-ups (intent chaining)
-      Step 5 → Multi-level confidence response (High / Medium / Low)
-      Step 6 → Intent handler with personalized responses
-      Step 7 → DB-driven FAQ fallback
-      Step 8 → Default fallback
-    """
+    """Generate a context-aware chatbot response for menstrual-health queries."""
     msg = message.lower().strip()
     cycles = list(CycleRecord.objects.filter(user=user.userprofile).order_by("start_date"))
 
-    # ── Step 1: Emergency Detection ──────────────────────
     emergency = _check_emergency(message)
     if emergency:
         return emergency
 
-    # ── Step 2: Topic Boundary ───────────────────────────
     if not _is_on_topic(message):
         return BOUNDARY_RESPONSE
 
-    # ── Step 3: Intent Detection ─────────────────────────
     intent, score = detect_intent(message)
 
-    # ── Step 4: Intent Chaining (short follow-ups) ───────
     if intent is None and len(msg) < 15:
         last_intent = _get_last_intent(user.userprofile)
         if last_intent:
             intent = last_intent
-            score = 0.0  # chained, not detected fresh
+            score = 0.0
 
-    # ── Step 5: Medium Confidence Hedge ─────────────────
-    # If score is medium (0.35–0.60), prefix response with clarification
     hedged = score > 0 and score < HIGH_CONFIDENCE
 
     def _build_response(core_reply, intent_label=None):
@@ -278,17 +204,12 @@ def chatbot_response(message, user):
             return f"I think you're asking about {label}. {core_reply}"
         return core_reply
 
-    # ── Step 6: Intent Handlers ──────────────────────────
-
-    # Greeting
     if intent == "greeting":
         return "Hi! I can help you understand your cycle, predictions, or mood patterns. What would you like to check today?"
 
-    # Gratitude
     if intent == "thanks":
         return "You're welcome! Keep tracking consistently — the more data you log, the smarter the predictions become."
 
-    # Next period prediction
     if intent == "next_period":
         predicted = predict_next_start_date(cycles)
         if predicted:
@@ -299,7 +220,6 @@ def chatbot_response(message, user):
             return _build_response(reply, "next_period")
         return "I need at least 2 cycle records to predict your next period. Please log more cycles."
 
-    # Cycle regularity
     if intent == "regularity":
         var = cycle_variability(cycles)
         v_type = variability_type(var)
@@ -312,7 +232,6 @@ def chatbot_response(message, user):
         )
         return _build_response(reply, "regularity")
 
-    # Confidence / accuracy
     if intent == "confidence":
         ci_lower, ci_upper = _get_confidence_info(cycles)
         if ci_lower and ci_upper:
@@ -324,7 +243,6 @@ def chatbot_response(message, user):
             return _build_response(reply, "confidence")
         return "I need more cycle data to compute a confidence interval."
 
-    # Mean cycle length
     if intent == "average_cycle":
         mean = mean_cycle_length(cycles)
         if mean:
@@ -333,13 +251,11 @@ def chatbot_response(message, user):
             return _build_response(reply, "average_cycle")
         return "I need at least 2 cycle records to calculate your average cycle length."
 
-    # Mood / feel / suggestions
     if intent == "mood_suggestions":
         suggestions = infer_daily_suggestions(user, cycles)
         reply = " ".join(suggestions) if suggestions else "You seem fine today. Keep tracking!"
         return _build_response(reply, "mood_suggestions")
 
-    # Variability
     if intent == "variability":
         var = cycle_variability(cycles)
         if var is not None:
@@ -351,7 +267,6 @@ def chatbot_response(message, user):
             return _build_response(reply, "variability")
         return "Log at least 3 cycles to compute variability."
 
-    # Emotional state classification
     if intent == "emotional_state":
         from apps.ml_engine.emotional_state import EmotionalStateClassifier
         from apps.cycles.models import DailyLog
@@ -369,7 +284,6 @@ def chatbot_response(message, user):
             return _build_response(reply, "emotional_state")
         return "I need at least one daily log to classify your emotional state. Please log today's check-in."
 
-    # PMS check
     if intent == "pms_check":
         predicted = predict_next_start_date(cycles)
         if predicted:
@@ -398,7 +312,6 @@ def chatbot_response(message, user):
                 return "I couldn't parse the predicted date. Please ensure you have enough cycle data."
         return "I need at least 2 cycle records to check your PMS status. Please log more cycles."
 
-    # Logged cycle count
     if intent == "logged_cycles":
         count = len(cycles)
         if count == 0:
@@ -409,13 +322,11 @@ def chatbot_response(message, user):
         )
         return _build_response(reply, "logged_cycles")
 
-    # ── Step 7: DB-driven FAQ fallback ───────────────────
     faq = _load_faq_knowledge()
     for key in faq:
         if key in msg:
             return faq[key]
 
-    # ── Step 8: Default fallback ─────────────────────────
     return (
         "I'm not sure I understood that. I can help with predictions, cycle regularity, "
         "mood insights, or emotional state. Try rephrasing your question, or ask something like "
@@ -423,15 +334,8 @@ def chatbot_response(message, user):
     )
 
 
-# ════════════════════════════════════════════════════════
-# 9. Save Chat Message (with confidence score)
-# ════════════════════════════════════════════════════════
-
 def save_chat_message(user_profile, user_message, system_response, intent=None, confidence_score=None):
-    """
-    Persist chat history to DB.
-    Stores intent + confidence_score for analytics and context memory.
-    """
+    """Persist chat history to DB with optional intent metadata."""
     ChatMessage.objects.create(
         user=user_profile,
         user_message=user_message,

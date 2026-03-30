@@ -5,6 +5,9 @@ from sklearn.svm import SVR
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
+TIER_RF_JOINS = 5
+TIER_FULL = 10
+
 
 def apply_ewma(cycle_lengths, alpha=0.4):
     """Equation (4.7): St = α * Ct + (1 - α) * S(t-1)"""
@@ -42,7 +45,7 @@ def train_ridge(cycle_lengths):
 
 def train_rf(cycle_lengths):
     """Train Random Forest Regressor"""
-    if len(cycle_lengths) < 3:
+    if len(cycle_lengths) < TIER_RF_JOINS:
         return None
     X, y = build_feature_matrix(cycle_lengths)
     model = RandomForestRegressor(n_estimators=100, max_depth=5, random_state=42)
@@ -52,7 +55,7 @@ def train_rf(cycle_lengths):
 
 def train_svr_model(cycle_lengths):
     """Train SVR with feature scaling"""
-    if len(cycle_lengths) < 3:
+    if len(cycle_lengths) < TIER_FULL:
         return None, None
     X, y = build_feature_matrix(cycle_lengths)
     scaler = StandardScaler()

@@ -1,20 +1,4 @@
-"""
-regression.py — Upgraded ML Engine for Menstrual Cycle Prediction.
-
-Upgrades applied:
-  1. Tiered small-data strategy
-       n=1–2  → EWMA only (no ML)
-       n=3–4  → Ridge + EWMA (RF/SVR skip — too few training samples)
-       n=5–9  → Ridge + RF + EWMA
-       n=10+  → Full ensemble: Ridge + RF + SVR + EWMA
-  2. EWMA weight now computed from its own MAE — no longer hardcoded 1.0
-     (prevents EWMA unfairly dominating when ML models perform better)
-  3. build_feature_matrix already correct (no data leakage — uses history[:i])
-  4. Model agreement confidence now includes per-model predictions in result
-  5. Spread confidence thresholds tightened (1.0 / 2.0 instead of 1.5 / 3.0)
-  6. next_start_date helper added here so views/services don't recompute it
-  7. All existing production guards preserved (clamping, validation, cache, logging)
-"""
+"""ML prediction engine for personalized menstrual cycle forecasting."""
 
 import hashlib
 import logging
@@ -28,23 +12,16 @@ from apps.ml_engine.ewma import apply_ewma
 
 logger = logging.getLogger(__name__)
 
-# ══════════════════════════════════════════════════════
-# CONSTANTS
-# ══════════════════════════════════════════════════════
 MIN_CYCLE_DAYS = 15
 MAX_CYCLE_DAYS = 60
 DEFAULT_CYCLE  = 28
 
-# ── Tiered model activation thresholds (small-data strategy) ──
 TIER_EWMA_ONLY   = 2   # n ≤ 2  → EWMA only
 TIER_RIDGE_EWMA  = 4   # n 3–4  → Ridge + EWMA
 TIER_RF_JOINS    = 5   # n 5–9  → Ridge + RF + EWMA
 TIER_FULL        = 10  # n ≥ 10 → Ridge + RF + SVR + EWMA
 
 
-# ══════════════════════════════════════════════════════
-# MODEL CACHE
-# ══════════════════════════════════════════════════════
 _model_cache = {}
 
 def _cycle_hash(cycle_lengths):
@@ -64,9 +41,6 @@ def clear_model_cache():
     _model_cache.clear()
 
 
-# ══════════════════════════════════════════════════════
-# INPUT VALIDATION
-# ══════════════════════════════════════════════════════
 
 def validate_cycle_lengths(cycle_lengths):
     """Filter out biologically implausible cycle lengths."""
@@ -94,9 +68,6 @@ def prepare_cycle_data(cycle_records):
     return validate_cycle_lengths(np.array(cycle_lengths, dtype=float))
 
 
-# ══════════════════════════════════════════════════════
-# FEATURE ENGINEERING
-# ══════════════════════════════════════════════════════
 
 def compute_features(cycle_lengths):
     """
@@ -142,9 +113,6 @@ def _make_prediction_row(cycle_lengths):
     return np.array([[last, features["mean"], features["std_dev"], trend]])
 
 
-# ══════════════════════════════════════════════════════
-# MODEL TRAINING
-# ══════════════════════════════════════════════════════
 
 def train_ridge_model(cycle_lengths):
     """Ridge Regression — Section 4.4.1. λ=1.0 regularization."""
@@ -191,9 +159,6 @@ def train_svr(cycle_lengths):
     return model, scaler
 
 
-# ══════════════════════════════════════════════════════
-# PREDICTION HELPERS
-# ══════════════════════════════════════════════════════
 
 def predict_next_length(model, cycle_lengths):
     """Predict next cycle length using Ridge or RF model."""
@@ -214,9 +179,6 @@ def predict_next_length_svr(model, scaler, cycle_lengths):
     return clamp_prediction(model.predict(scaler.transform(X_new))[0])
 
 
-# ══════════════════════════════════════════════════════
-# WEIGHT COMPUTATION
-# ══════════════════════════════════════════════════════
 
 def _compute_model_weight(model, cycle_lengths, scaler=None, n_cycles=None):
     """
@@ -236,9 +198,6 @@ def _compute_model_weight(model, cycle_lengths, scaler=None, n_cycles=None):
         return 1.0
 
 
-# ══════════════════════════════════════════════════════
-# EWMA WEIGHT (FIX — no longer hardcoded 1.0)
-# ══════════════════════════════════════════════════════
 
 def _compute_ewma_weight(cycle_lengths, alpha=0.4):
     """
@@ -265,13 +224,9 @@ def _compute_ewma_weight(cycle_lengths, alpha=0.4):
     return max(0.1, 1.0 / mae) if mae > 0 else 1.0
 
 
-# ══════════════════════════════════════════════════════
-# ENSEMBLE PREDICT — MAIN FUNCTION
-# ══════════════════════════════════════════════════════
 
 def ensemble_predict(cycle_lengths, use_cache=True):
     """
-    Production Ensemble Prediction — Section 4.4.4 (Fully Upgraded).
 
     Tiered strategy based on data availability:
       n ≤ 2  → EWMA only
@@ -290,7 +245,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
     if n < 1:
         return None, {}
 
-    # EWMA-only tier (n ≤ 2)
     if n <= TIER_EWMA_ONLY:
         ewma_pred = clamp_prediction(apply_ewma(cycle_lengths, alpha=0.4))
         return ewma_pred, {
@@ -304,7 +258,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
             },
         }
 
-    # Check cache (only for n ≥ 3)
     if use_cache:
         cached = _get_cached_models(cycle_lengths)
         if cached is not None:
@@ -313,7 +266,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
 
     results = {}
 
-    # ── Ridge (n ≥ 3) ────────────────────────────────
     try:
         ridge_model = train_ridge_model(cycle_lengths)
         ridge_pred  = predict_next_length(ridge_model, cycle_lengths)
@@ -323,7 +275,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
     except Exception as e:
         logger.error(f"Ridge failed: {e}")
 
-    # ── Random Forest (n ≥ 5) ────────────────────────
     if n >= TIER_RF_JOINS:
         try:
             rf_model = train_random_forest(cycle_lengths)
@@ -334,7 +285,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
         except Exception as e:
             logger.error(f"Random Forest failed: {e}")
 
-    # ── SVR (n ≥ 10) ─────────────────────────────────
     if n >= TIER_FULL:
         try:
             svr_model, svr_scaler = train_svr(cycle_lengths)
@@ -345,11 +295,10 @@ def ensemble_predict(cycle_lengths, use_cache=True):
         except Exception as e:
             logger.error(f"SVR failed: {e}")
 
-    # ── EWMA (always included) ────────────────────────
     try:
         ewma_pred = clamp_prediction(apply_ewma(cycle_lengths, alpha=0.4))
         if ewma_pred is not None:
-            ewma_weight = _compute_ewma_weight(cycle_lengths)  # FIX: no longer hardcoded 1.0
+            ewma_weight = _compute_ewma_weight(cycle_lengths)
             results["ewma"] = {"prediction": ewma_pred, "weight": ewma_weight}
     except Exception as e:
         logger.error(f"EWMA failed: {e}")
@@ -357,18 +306,14 @@ def ensemble_predict(cycle_lengths, use_cache=True):
     if not results:
         return None, {}
 
-    # ── Weighted ensemble average ─────────────────────
     preds   = [v["prediction"] for v in results.values()]
     weights = [v["weight"]     for v in results.values()]
     total_weight = sum(weights)
     final = clamp_prediction(sum(p * w for p, w in zip(preds, weights)) / total_weight)
 
-    # ── Confidence: model agreement ───────────────────
     spread = float(np.std(preds)) if len(preds) > 1 else 0.0
-    # Tightened thresholds: < 1.0 = high, < 2.0 = medium, else low
     confidence = "high" if spread < 1.0 else ("medium" if spread < 2.0 else "low")
 
-    # Determine which tier was used
     if n >= TIER_FULL:
         tier = f"full_ensemble (n={n})"
     elif n >= TIER_RF_JOINS:
@@ -378,7 +323,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
     else:
         tier = f"ewma_only (n={n})"
 
-    # ── Build result dict ─────────────────────────────
     result_info = {}
     for name, info in results.items():
         result_info[name] = {"prediction": info["prediction"], "weight": round(info["weight"], 4)}
@@ -400,9 +344,6 @@ def ensemble_predict(cycle_lengths, use_cache=True):
     return final, result_info
 
 
-# ══════════════════════════════════════════════════════
-# NEXT START DATE HELPER
-# ══════════════════════════════════════════════════════
 
 def predict_next_start_date_from_lengths(cycle_lengths, last_start_date):
     """
@@ -421,9 +362,6 @@ def predict_next_start_date_from_lengths(cycle_lengths, last_start_date):
     return last_start_date + timedelta(days=round(final))
 
 
-# ══════════════════════════════════════════════════════
-# CONFIDENCE INTERVAL
-# ══════════════════════════════════════════════════════
 
 def compute_confidence_interval(cycle_lengths, z=1.96):
     """

@@ -1,15 +1,6 @@
-"""
-Chatbot Knowledge Base — Fully Upgraded.
-- TF-IDF with n-grams (1,3) for phrase-aware matching
-- Expanded INTENT_CORPUS with more phrasings
-- FAQ model for DB-driven knowledge base
-- Topic boundary vocabulary
-- Emergency term detection
-"""
+"""Static chatbot knowledge, intent corpus, and keyword lists."""
 
-# ─────────────────────────────────────────────
-# Static FAQ Knowledge (fallback if DB is empty)
-# ─────────────────────────────────────────────
+# Static FAQ knowledge fallback.
 
 FAQ_KNOWLEDGE = {
     "normal cycle": (
@@ -81,9 +72,7 @@ FAQ_KNOWLEDGE = {
     ),
 }
 
-# ─────────────────────────────────────────────
-# TF-IDF Intent Corpus (n-gram aware phrasings)
-# ─────────────────────────────────────────────
+# TF-IDF intent corpus.
 
 INTENT_CORPUS = {
     "next_period": [
@@ -226,10 +215,7 @@ INTENT_CORPUS = {
     ],
 }
 
-# ─────────────────────────────────────────────
-# Topic Boundary Vocabulary
-# Only respond if message relates to these terms
-# ─────────────────────────────────────────────
+# Topic boundary vocabulary.
 
 MEDICAL_TERMS = [
     "period", "cycle", "menstrual", "menstruation", "pms", "ovulation",
@@ -242,10 +228,7 @@ MEDICAL_TERMS = [
     "hi", "hello", "hey", "thanks", "thank",
 ]
 
-# ─────────────────────────────────────────────
-# Emergency Detection Terms
-# Trigger immediate medical advice response
-# ─────────────────────────────────────────────
+# Emergency detection terms.
 
 EMERGENCY_TERMS = [
     "severe pain",

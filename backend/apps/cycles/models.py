@@ -34,7 +34,7 @@ class DailyLog(models.Model):
         ("irritable", "Irritable"),
     ], blank=True, null=True)
     energy = models.IntegerField(default=5)   # scale 1-10
-    intensity = models.IntegerField(default=0)  # pain/symptom intensity scale 1-10
+    intensity = models.IntegerField(default=0)  
     symptoms = models.JSONField(default=dict, blank=True)
     notes = models.TextField(blank=True, null=True)
 
@@ -47,7 +47,7 @@ class DailyLog(models.Model):
 
 
 class Prediction(models.Model):
-    """Stores each prediction result for a user — matches ER diagram."""
+    """Stores each prediction result for a user"""
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="predictions")
     predicted_cycle_length = models.FloatField()
     predicted_next_start_date = models.DateField()
@@ -65,7 +65,7 @@ class Prediction(models.Model):
 
 
 class ModelMetrics(models.Model):
-    """Tracks model evaluation metrics per prediction — matches ER diagram."""
+    """Tracks model evaluation metrics per prediction """
     prediction = models.OneToOneField(Prediction, on_delete=models.CASCADE, related_name="metrics")
     mae = models.FloatField()
     rmse = models.FloatField()
@@ -77,7 +77,7 @@ class ModelMetrics(models.Model):
 
 
 class Reminder(models.Model):
-    """Reminder records linked to predictions — matches ER diagram."""
+    """Reminder records linked to predictions"""
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="reminders")
     prediction = models.ForeignKey(Prediction, on_delete=models.CASCADE, related_name="reminders")
     reminder_text = models.TextField()
@@ -93,7 +93,7 @@ class Reminder(models.Model):
 
 
 class Suggestion(models.Model):
-    """Personalized suggestions — matches ER diagram."""
+    """Personalized suggestions"""
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="suggestions")
     suggestion_text = models.TextField()
     suggestion_type = models.CharField(max_length=50, choices=[
@@ -109,7 +109,7 @@ class Suggestion(models.Model):
 
 
 class ChatMessage(models.Model):
-    """Chat history — matches ER diagram."""
+    """Chat history """
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="chat_messages")
     user_message = models.TextField()
     system_response = models.TextField()
@@ -126,10 +126,7 @@ class ChatMessage(models.Model):
 
 class EmotionalState(models.Model):
     """
-    Emotional State Classification — Rule-Based (no ML).
-    Stores classification results from the pure rule-based engine.
-    Input: cycle_day + user-selected emotions
-    Output: state + subtype + suggestion
+    Emotional State Classification — Rule-Based
     """
     user = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name="emotional_states")
     log_date = models.DateField(default=date.today)

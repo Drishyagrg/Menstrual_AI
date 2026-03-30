@@ -1,20 +1,4 @@
-"""
-cycles/views.py — Fully Upgraded.
-
-New endpoints added:
-  GET  /cycles/my-cycles/          → list all cycles + stats
-  POST /cycles/add/                → create/update cycle record
-  POST /cycles/delete/             → delete cycle by start_date
-  GET  /cycles/predict/            → full ensemble prediction + save to DB  (NEW)
-  GET  /cycles/dashboard/          → all dashboard data in one call         (NEW)
-  GET  /cycles/chart-data/         → EWMA series + raw lengths for charts   (NEW)
-  GET  /cycles/model-comparison/   → MAE/RMSE table for all models          (NEW)
-  POST /cycles/daily-log/          → create/update daily log                (NEW)
-  GET  /cycles/daily-log/          → get today's log                        (NEW)
-  POST /cycles/emotional-state/    → save emotional state classification     (NEW)
-  GET  /cycles/emotional-state/    → get latest emotional state             (NEW)
-  GET  /cycles/reminders/          → list pending reminders                 (NEW)
-"""
+"""Views for cycle tracking, prediction, dashboard, and reminders."""
 
 import json
 import logging
@@ -47,9 +31,22 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
-# ═══════════════════════════════════════════════════════════
-# EXISTING — CYCLES CRUD
-# ═══════════════════════════════════════════════════════════
+def _serialize_cycle(cycle):
+    return {
+        "id": cycle.id,
+        "start_date": str(cycle.start_date),
+        "end_date": str(cycle.end_date),
+        "flow_intensity": cycle.flow_intensity,
+        "symptoms": cycle.symptoms,
+    }
+
+
+def _clear_model_cache():
+    try:
+        from apps.ml_engine.regression import clear_model_cache
+        clear_model_cache()
+    except Exception:
+        pass
 
 @api_login_required
 def user_cycles(request):
@@ -61,15 +58,7 @@ def user_cycles(request):
         user=request.user.userprofile
     ).order_by("start_date"))
 
-    data = []
-    for c in cycles:
-        data.append({
-            "id": c.id,
-            "start_date": str(c.start_date),
-            "end_date": str(c.end_date),
-            "flow_intensity": c.flow_intensity,
-            "symptoms": c.symptoms,
-        })
+    data = [_serialize_cycle(c) for c in cycles]
 
     # Attach basic stats
     stats = {}
@@ -118,22 +107,11 @@ def create_cycle(request):
         }
     )
 
-    # Clear model cache so next prediction retrains on fresh data
-    try:
-        from apps.ml_engine.regression import clear_model_cache
-        clear_model_cache()
-    except Exception:
-        pass
+    _clear_model_cache()
 
     return JsonResponse({
         "status": "created" if created else "updated",
-        "cycle": {
-            "id": cycle.id,
-            "start_date": str(cycle.start_date),
-            "end_date": str(cycle.end_date),
-            "flow_intensity": cycle.flow_intensity,
-            "symptoms": cycle.symptoms,
-        }
+        "cycle": _serialize_cycle(cycle)
     })
 
 
@@ -149,21 +127,11 @@ def delete_cycle(request):
         return JsonResponse({"error": "start_date is required."}, status=400)
 
     profile = request.user.userprofile
-    deleted, _ = CycleRecord.objects.filter(user=profile, start_date=start_date).delete()
-
-    # Clear cache after deletion too
-    try:
-        from apps.ml_engine.regression import clear_model_cache
-        clear_model_cache()
-    except Exception:
-        pass
+    deleted = delete_cycle_safe(profile, start_date)
+    _clear_model_cache()
 
     return JsonResponse({"status": "deleted", "count": deleted})
 
-
-# ═══════════════════════════════════════════════════════════
-# NEW — FULL ENSEMBLE PREDICTION  (saves to DB)
-# ═══════════════════════════════════════════════════════════
 
 @api_login_required
 def predict(request):
@@ -194,16 +162,11 @@ def predict(request):
 
     result = run_full_prediction(profile, cycles)
 
-    # Attach EWMA series for chart
     result["ewma_series"] = get_ewma_series(cycles)
     result["raw_cycle_lengths"] = get_cycle_lengths(cycles)
 
     return JsonResponse(result)
 
-
-# ═══════════════════════════════════════════════════════════
-# NEW — DASHBOARD  (all data in one call)
-# ═══════════════════════════════════════════════════════════
 
 @api_login_required
 def dashboard(request):
@@ -220,12 +183,10 @@ def dashboard(request):
     profile = request.user.userprofile
     cycles = list(CycleRecord.objects.filter(user=profile).order_by("start_date"))
 
-    # Cycle stats
     var = cycle_variability(cycles)
     phase, cycle_day = get_current_cycle_phase(cycles)
     mean = mean_cycle_length(cycles)
 
-    # Latest prediction
     latest_pred = Prediction.objects.filter(user=profile).order_by("-created_at").first()
     prediction_data = None
     if latest_pred:
@@ -245,7 +206,6 @@ def dashboard(request):
             "created_at": str(latest_pred.created_at.date()),
         }
 
-    # Latest emotional state
     latest_emotion = EmotionalState.objects.filter(user=profile).order_by("-log_date").first()
     emotion_data = None
     if latest_emotion:
@@ -256,7 +216,6 @@ def dashboard(request):
             "log_date": str(latest_emotion.log_date),
         }
 
-    # Pending reminders
     reminders = list(
         Reminder.objects.filter(user=profile, status="pending")
         .order_by("reminder_date")
@@ -265,7 +224,6 @@ def dashboard(request):
     for r in reminders:
         r["reminder_date"] = str(r["reminder_date"])
 
-    # Last daily log
     last_log = DailyLog.objects.filter(user=profile).order_by("-log_date").first()
     log_data = None
     if last_log:
@@ -295,10 +253,6 @@ def dashboard(request):
     })
 
 
-# ═══════════════════════════════════════════════════════════
-# NEW — CHART DATA
-# ═══════════════════════════════════════════════════════════
-
 @api_login_required
 def chart_data(request):
     """
@@ -314,10 +268,8 @@ def chart_data(request):
     lengths = get_cycle_lengths(cycles)
     ewma = get_ewma_series(cycles)
 
-    # Build labels (cycle numbers)
     labels = [f"Cycle {i+1}" for i in range(len(lengths))]
 
-    # Latest prediction for chart marker
     latest_pred = Prediction.objects.filter(user=profile).order_by("-created_at").first()
 
     return JsonResponse({
@@ -330,10 +282,6 @@ def chart_data(request):
         "upper_ci": latest_pred.upper_confidence_bound if latest_pred else None,
     })
 
-
-# ═══════════════════════════════════════════════════════════
-# NEW — MODEL COMPARISON TABLE
-# ═══════════════════════════════════════════════════════════
 
 @api_login_required
 def model_comparison(request):
@@ -351,10 +299,6 @@ def model_comparison(request):
     results = run_model_comparison(cycles)
     return JsonResponse({"comparison": results})
 
-
-# ═══════════════════════════════════════════════════════════
-# NEW — DAILY LOG
-# ═══════════════════════════════════════════════════════════
 
 @api_login_required
 def daily_log(request):
@@ -391,7 +335,6 @@ def daily_log(request):
         log_date_str = data.get("log_date", str(dt_date.today()))
         log_date = dt_date.fromisoformat(log_date_str)
 
-        # Normalise symptoms — frontend sends a list, keep as list
         symptoms = data.get("symptoms", [])
         if isinstance(symptoms, dict):
             symptoms = [k for k, v in symptoms.items() if v]
@@ -408,7 +351,6 @@ def daily_log(request):
             }
         )
 
-        # Classify emotional state and include in response
         emotional_state_data = None
         email_status = None
         try:
@@ -420,7 +362,6 @@ def daily_log(request):
             if emotional_state_data and emotional_state_data.get("classification"):
                 classification = emotional_state_data["classification"]
 
-                # Persist the classification so dashboard/next loads can show it.
                 EmotionalState.objects.update_or_create(
                     user=profile,
                     log_date=log.log_date,
@@ -435,7 +376,6 @@ def daily_log(request):
                     },
                 )
 
-                # Email the daily suggestion only when the log is created.
                 if created:
                     from apps.reminders.services import send_suggestion_email
                     email_status = send_suggestion_email(
@@ -469,10 +409,6 @@ def daily_log(request):
     return JsonResponse({"error": "GET or POST required."}, status=405)
 
 
-# ═══════════════════════════════════════════════════════════
-# NEW — ALL DAILY LOGS (for Insights / frontend cache)
-# ═══════════════════════════════════════════════════════════
-
 @api_login_required
 def all_daily_logs(request):
     """
@@ -500,10 +436,6 @@ def all_daily_logs(request):
         ]
     })
 
-
-# ═══════════════════════════════════════════════════════════
-# NEW — EMOTIONAL STATE
-# ═══════════════════════════════════════════════════════════
 
 @api_login_required
 def emotional_state(request):
@@ -535,16 +467,13 @@ def emotional_state(request):
         note = data.get("note", "")
         log_date = dt_date.fromisoformat(data.get("log_date", str(dt_date.today())))
 
-        # Get cycle day
         cycles = list(CycleRecord.objects.filter(user=profile).order_by("start_date"))
         _, cycle_day = get_current_cycle_phase(cycles)
         cycle_day = cycle_day or 14
 
-        # Classify using rule-based engine
         from apps.ml_engine.emotional_state import EmotionalStateClassifier
         result = EmotionalStateClassifier.classify(cycle_day, selected_emotions, custom_note=note)
 
-        # Save to DB
         state, created = EmotionalState.objects.update_or_create(
             user=profile,
             log_date=log_date,
@@ -572,10 +501,6 @@ def emotional_state(request):
 
     return JsonResponse({"error": "GET or POST required."}, status=405)
 
-
-# ═══════════════════════════════════════════════════════════
-# NEW — REMINDERS
-# ═══════════════════════════════════════════════════════════
 
 @api_login_required
 def reminders(request):

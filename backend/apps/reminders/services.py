@@ -1,15 +1,4 @@
-"""
-reminders/services.py — Fully Upgraded.
-
-Fixes over original:
-  1. Uses ensemble prediction (not mean-only) for all reminder dates
-  2. Reminders saved to DB (not just returned as strings)
-  3. PMS window reminder added (7 days before)
-  4. Ovulation reminder added (~14 days before next period)
-  5. send_suggestion_email properly connected with full error handling
-  6. get_all_reminders returns DB records, not just computed strings
-  7. Duplicate reminder prevention with update_or_create
-"""
+"""Reminder generation, retrieval, and notification helpers."""
 
 import logging
 from datetime import date, timedelta
@@ -20,10 +9,6 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-# ═══════════════════════════════════════════════════════════
-# CORE REMINDER CHECK  (used by chatbot + dashboard)
-# ═══════════════════════════════════════════════════════════
-
 def check_period_reminder(cycles):
     """
     Reminder Generation — Section 4.9.
@@ -31,8 +16,6 @@ def check_period_reminder(cycles):
     R2 = Dnext - 1  → "tomorrow"    (Equation 4.12)
     R3 = Dnext      → "today"        (Equation 4.13)
 
-    FIXED: Now uses ensemble prediction via cycles/services,
-    not the old mean-only predict_next_start_date.
     """
     if not cycles:
         return None
@@ -54,10 +37,6 @@ def check_period_reminder(cycles):
 
     return None
 
-
-# ═══════════════════════════════════════════════════════════
-# GENERATE & SAVE ALL REMINDERS TO DB  (upgraded)
-# ═══════════════════════════════════════════════════════════
 
 def generate_and_save_reminders(user_profile, prediction):
     """
@@ -105,14 +84,12 @@ def generate_and_save_reminders(user_profile, prediction):
         ),
     ]
 
-    # Clear previous reminders for this prediction before recreating
     Reminder.objects.filter(user=user_profile, prediction=prediction).delete()
 
     created_reminders = []
     today = date.today()
 
     for r_date, r_text, r_type in reminder_schedule:
-        # Only create reminders that are today or in the future
         if r_date >= today:
             reminder = Reminder.objects.create(
                 user=user_profile,
@@ -133,7 +110,6 @@ def generate_and_save_reminders(user_profile, prediction):
 def get_all_reminders(user_profile):
     """
     Returns all pending reminders from DB for a user.
-    FIXED: Returns DB records, not just computed date strings.
     Sorted by reminder_date ascending.
     """
     from apps.cycles.models import Reminder
@@ -188,18 +164,9 @@ def get_todays_reminders(user_profile):
     ]
 
 
-# ═══════════════════════════════════════════════════════════
-# SUGGESTION EMAIL  (fixed error handling + connection check)
-# ═══════════════════════════════════════════════════════════
-
 def send_suggestion_email(user, emotional_state, suggestion, phase, cycle_day):
     """
     Send a daily emotional-state suggestion email via Gmail SMTP.
-
-    FIXES over original:
-      - Checks EMAIL_HOST_USER config before attempting send
-      - Full try/except with logger — never crashes the calling view
-      - Does NOT re-raise exception (caller should not fail on email error)
 
     Args:
         user: Django User instance (has .email and .username)
@@ -247,7 +214,6 @@ def send_suggestion_email(user, emotional_state, suggestion, phase, cycle_day):
         logger.info("Suggestion email sent to %s", user.email)
         return {"status": "sent", "to": user.email}
     except Exception as exc:
-        # Log but DO NOT re-raise — email failure should never break the daily log save
         logger.error(
             "Failed to send suggestion email to %s: %s",
             user.email, exc

@@ -1,13 +1,4 @@
-"""
-evaluation.py — Upgraded Model Evaluation Module.
-
-Upgrades applied:
-  1. evaluate_model now uses walk-forward validation (not in-sample)
-     In-sample evaluation always looks better than real performance.
-     Walk-forward = train on first i cycles, predict i+1 → honest score.
-  2. evaluate_all_models returns tier info alongside metrics
-  3. get_model_comparison_table() added for clean supervisor/report output
-"""
+"""Model evaluation utilities for walk-forward cycle prediction validation."""
 
 import numpy as np
 from sklearn.metrics import mean_absolute_error, mean_squared_error
@@ -26,15 +17,12 @@ from apps.ml_engine.ewma import apply_ewma
 
 def evaluate_model(model, cycle_lengths, scaler=None):
     """
-    UPGRADED: Walk-forward (out-of-sample) evaluation.
+        Walk-forward out-of-sample evaluation.
 
-    Previous version used in-sample predictions (model.predict(X_train))
-    which always underestimates real error. Walk-forward is honest.
-
-    For each position i (starting from 3):
-      - Train on cycle_lengths[:i]
-      - Predict cycle_lengths[i]
-      - Compare to actual
+        For each position i (starting from 3):
+        - Train on cycle_lengths[:i]
+        - Predict cycle_lengths[i]
+        - Compare to actual
     """
     if model is None or len(cycle_lengths) < 4:
         return None, None

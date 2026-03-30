@@ -1,21 +1,4 @@
-"""
-predictions/views.py — Fully Upgraded.
-
-Fixes over original:
-  1. Uses run_full_prediction() from cycles/services — single source of truth
-     (no more duplicate prediction logic scattered across files)
-  2. Model evaluation uses walk-forward MAE (not training data MAE)
-  3. best_mae is now ensemble MAE, not min of individual models
-  4. daily_log and emotional_state_view REMOVED from here
-     → They live in cycles/views.py only (no more duplicate conflict)
-  5. Minimum cycle check reduced to 2 (ensemble falls back gracefully)
-  6. All reminder generation goes through reminders/services (not inline)
-  7. Response includes ovulation_estimate and pms_window_start
-
-Endpoints (predictions/urls.py):
-  GET /predictions/summary/   → full prediction pipeline
-  GET /predictions/history/   → past predictions for this user  (NEW)
-"""
+"""Prediction API views."""
 
 import logging
 from django.http import JsonResponse
@@ -35,11 +18,6 @@ def prediction_summary(request):
     → Confidence Interval → Variability → Model Comparison
     → Save to DB → Generate Reminders → Return response
 
-    FIXED:
-      - Delegates to run_full_prediction() — no duplicate logic
-      - Reminder generation uses reminders/services
-      - Walk-forward MAE used for model comparison
-      - Minimum 2 cycles (not 3) — ensemble handles fallback internally
     """
     profile = request.user.userprofile
     cycles = list(
@@ -52,20 +30,15 @@ def prediction_summary(request):
             "cycles_logged": len(cycles),
         }, status=400)
 
-    # ── Run full pipeline (trains, saves, generates reminders) ──
     from apps.cycles.services import run_full_prediction, get_ewma_series, get_cycle_lengths
     result = run_full_prediction(profile, cycles)
 
     if "error" in result:
         return JsonResponse(result, status=400)
 
-    # ── Attach EWMA series for chart ──────────────────────────
     result["ewma_series"] = get_ewma_series(cycles)
     result["raw_cycle_lengths"] = get_cycle_lengths(cycles)
 
-    # ── Generate reminders via reminders/services ──────────────
-    # run_full_prediction already creates the Prediction record,
-    # so we fetch it and pass to reminder generator
     try:
         prediction_obj = Prediction.objects.get(id=result["prediction_id"])
         from apps.reminders.services import generate_and_save_reminders

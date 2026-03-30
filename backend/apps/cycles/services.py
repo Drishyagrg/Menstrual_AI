@@ -1,20 +1,3 @@
-"""
-cycles/services.py — Fully Upgraded.
-
-Fixes & additions over original:
-  1. predict_next_start_date now uses ENSEMBLE (ml_engine) not just mean
-  2. Prediction result is SAVED to DB after every ensemble run
-  3. ModelMetrics saved alongside Prediction
-  4. Ovulation estimate added (predicted_date - 14 days)
-  5. Cycle phase detection added (menstrual/follicular/ovulation/luteal)
-  6. PMS window check added
-  7. Auto-create Reminder after prediction
-  8. Auto-save Suggestion after prediction
-  9. EWMA series exposed for frontend chart
-  10. Full model comparison table from baseline_comparison
-  11. Confidence interval uses ensemble std_dev (not just raw stdev)
-"""
-
 import statistics
 import logging
 from datetime import timedelta, date
@@ -25,12 +8,8 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-# ═══════════════════════════════════════════════════════════
-# CORE CYCLE STATISTICS  (Equations 4.1 – 4.4)
-# ═══════════════════════════════════════════════════════════
-
 def get_cycle_lengths(cycles):
-    """Equation (4.1): Ci = StartDate(i+1) - StartDate(i)"""
+    """ Ci = StartDate(i+1) - StartDate(i)"""
     lengths = []
     for i in range(1, len(cycles)):
         delta = (cycles[i].start_date - cycles[i - 1].start_date).days
@@ -40,7 +19,7 @@ def get_cycle_lengths(cycles):
 
 
 def mean_cycle_length(cycles):
-    """Equation (4.2): µ = (1/n) * Σ Ci"""
+    """ µ = (1/n) * Σ Ci"""
     if len(cycles) < 2:
         return None
     lengths = get_cycle_lengths(cycles)
@@ -51,9 +30,7 @@ def mean_cycle_length(cycles):
 
 def cycle_variability(cycles):
     """
-    Equation (4.3): σ = sqrt((1/n) * Σ(Ci - µ)²)
-    Standard deviation of cycle lengths.
-    Requires at least 3 cycles for meaningful variability.
+    σ = sqrt((1/n) * Σ(Ci - µ)²)
     """
     if len(cycles) < 3:
         return None
@@ -65,8 +42,7 @@ def cycle_variability(cycles):
 
 def recent_trend(cycles):
     """
-    Equation (4.4): T = Cn - Cn-1
-    Short-term directional change in cycle length.
+    T = Cn - Cn-1
     """
     lengths = get_cycle_lengths(cycles)
     if len(lengths) < 2:
@@ -76,7 +52,7 @@ def recent_trend(cycles):
 
 def variability_type(value, threshold=5):
     """
-    Cycle Variability Classification — Section 4.8.
+    Cycle Variability Classification
     Regular: σ ≤ 2
     Moderately Irregular: 2 < σ ≤ threshold
     Irregular: σ > threshold
@@ -92,7 +68,7 @@ def variability_type(value, threshold=5):
 
 def confidence_interval(final_length, std_dev):
     """
-    Equation (4.10): CI = Cfinal ± 1.96 * σ
+    CI = Cfinal ± 1.96 * σ
     95% confidence interval for predicted cycle length.
     """
     if std_dev is None or std_dev == 0:
@@ -101,10 +77,6 @@ def confidence_interval(final_length, std_dev):
     upper = round(final_length + 1.96 * std_dev, 2)
     return lower, upper
 
-
-# ═══════════════════════════════════════════════════════════
-# CYCLE PHASE DETECTION  (NEW)
-# ═══════════════════════════════════════════════════════════
 
 def get_current_cycle_phase(cycles):
     """
@@ -141,19 +113,12 @@ def get_current_cycle_phase(cycles):
 def classify_emotional_state(log, cycle_records):
     """
     Classify emotional state for a given `DailyLog` using the rule-based engine.
-
-    Returns a structure matching the frontend expectations:
-      - `classification`: { state, subtype, confidence, suggestion }
-      - `phase`: cycle phase name
-      - `cycle_day`: int
-      - `selected_emotions`: list of emotions fed into the classifier
     """
     # Import here to avoid import-time coupling across Django apps.
     from apps.ml_engine.emotional_state import EmotionalStateClassifier
 
     log_date = getattr(log, "log_date", None) or date.today()
 
-    # Determine the most recent cycle start on/before the log date.
     last_start = None
     for c in cycle_records or []:
         if getattr(c, "start_date", None) and c.start_date <= log_date:
@@ -220,10 +185,6 @@ def classify_emotional_state(log, cycle_records):
     }
 
 
-# ═══════════════════════════════════════════════════════════
-# OVULATION ESTIMATE  (NEW)
-# ═══════════════════════════════════════════════════════════
-
 def estimate_ovulation_date(predicted_next_start):
     """
     Ovulation typically occurs ~14 days BEFORE next period.
@@ -233,10 +194,6 @@ def estimate_ovulation_date(predicted_next_start):
         return None
     return predicted_next_start - timedelta(days=14)
 
-
-# ═══════════════════════════════════════════════════════════
-# PMS WINDOW CHECK  (NEW)
-# ═══════════════════════════════════════════════════════════
 
 def get_pms_window(predicted_next_start):
     """
@@ -251,10 +208,6 @@ def get_pms_window(predicted_next_start):
     return pms_start, in_pms
 
 
-# ═══════════════════════════════════════════════════════════
-# EWMA SERIES  (NEW — for frontend chart)
-# ═══════════════════════════════════════════════════════════
-
 def get_ewma_series(cycles, alpha=0.4):
     """
     Returns EWMA smoothed series of cycle lengths for charting.
@@ -267,27 +220,20 @@ def get_ewma_series(cycles, alpha=0.4):
     return ewma_series(lengths, alpha=alpha)
 
 
-# ═══════════════════════════════════════════════════════════
-# MAIN PREDICTION — ENSEMBLE (UPGRADED from mean-only)
-# ═══════════════════════════════════════════════════════════
-
 def predict_next_start_date(cycles):
     """
-    Equation (4.9): Dnext = Dlast + Cfinal
-    UPGRADED: Cfinal now comes from ENSEMBLE (Ridge+RF+SVR+EWMA)
+    Dnext = Dlast + Cfinal
     Falls back to mean if < 3 cycles.
     """
     if not cycles:
         return None
 
-    # Fallback for < 3 cycles: use simple mean
     if len(cycles) < 3:
         mean = mean_cycle_length(cycles)
         if mean is None:
             return None
         return cycles[-1].start_date + timedelta(days=int(mean))
 
-    # Full ensemble prediction
     try:
         from apps.ml_engine.regression import ensemble_predict, prepare_cycle_data
         cycle_lengths = prepare_cycle_data(cycles)
@@ -297,16 +243,11 @@ def predict_next_start_date(cycles):
     except Exception as e:
         logger.warning(f"Ensemble prediction failed, falling back to mean: {e}")
 
-    # Final fallback
     mean = mean_cycle_length(cycles)
     if mean is None:
         return None
     return cycles[-1].start_date + timedelta(days=int(mean))
 
-
-# ═══════════════════════════════════════════════════════════
-# FULL PREDICTION PIPELINE — saves to DB  (NEW)
-# ═══════════════════════════════════════════════════════════
 
 def run_full_prediction(user_profile, cycles):
     """
@@ -318,21 +259,18 @@ def run_full_prediction(user_profile, cycles):
       5. Auto-create Reminder (7 days before predicted date)
       6. Auto-save Suggestion
       7. Return full prediction dict for API response
-
-    This is what the prediction view should call — not predict_next_start_date directly.
     """
     from apps.cycles.models import Prediction, ModelMetrics, Reminder, Suggestion
     from apps.ml_engine.regression import ensemble_predict, prepare_cycle_data
     from apps.ml_engine.evaluation import evaluate_all_models
+    from apps.ml_engine.baseline_comparison import ensemble_predictions, compute_metrics
 
     if len(cycles) < 2:
         return {"error": "Need at least 2 cycle records for prediction."}
 
-    # ── Step 1: Prepare data ──────────────────────────────
     cycle_lengths = prepare_cycle_data(cycles)
     std_dev = float(np.std(cycle_lengths)) if len(cycle_lengths) >= 2 else 2.0
 
-    # ── Step 2: Ensemble predict ──────────────────────────
     final_length = None
     model_results = {}
 
@@ -342,46 +280,42 @@ def run_full_prediction(user_profile, cycles):
         except Exception as e:
             logger.error(f"Ensemble failed: {e}")
 
-    # Fallback to mean
     if final_length is None:
         mean = mean_cycle_length(cycles)
         final_length = mean if mean else 28.0
 
     final_length = round(float(final_length), 2)
 
-    # ── Step 3: Dates ─────────────────────────────────────
     last_start = cycles[-1].start_date
     predicted_next_start = last_start + timedelta(days=int(round(final_length)))
     ovulation_date = estimate_ovulation_date(predicted_next_start)
     pms_start, in_pms = get_pms_window(predicted_next_start)
 
-    # ── Step 4: Confidence interval ───────────────────────
-    # Use ensemble spread if available, else raw std_dev
     ensemble_info = model_results.get("_ensemble", {})
     spread = ensemble_info.get("spread", std_dev)
     lower_ci, upper_ci = confidence_interval(final_length, spread)
     confidence_label = ensemble_info.get("confidence", "medium")
 
-    # Add data-size caveat for small data
     if len(cycles) < 6:
         confidence_label += " (limited data — log more cycles for better accuracy)"
 
-    # ── Step 5: Evaluate models ───────────────────────────
     mae, rmse = None, None
     model_comparison = {}
 
     if model_results:
         try:
             model_comparison = evaluate_all_models(model_results, cycle_lengths)
-            # Use ensemble MAE/RMSE for Prediction record
-            ensemble_eval = model_comparison.get("ridge") or model_comparison.get("ewma")
-            if ensemble_eval:
-                mae = ensemble_eval.get("mae")
-                rmse = ensemble_eval.get("rmse")
+            y_true_ens, y_pred_ens = ensemble_predictions(cycle_lengths)
+            mae, rmse = compute_metrics(y_true_ens, y_pred_ens)
+
+            if mae is None or rmse is None:
+                ensemble_eval = model_comparison.get("ridge") or model_comparison.get("ewma")
+                if ensemble_eval:
+                    mae = ensemble_eval.get("mae")
+                    rmse = ensemble_eval.get("rmse")
         except Exception as e:
             logger.warning(f"Model evaluation failed: {e}")
 
-    # ── Step 6: Save Prediction to DB ─────────────────────
     prediction = Prediction.objects.create(
         user=user_profile,
         predicted_cycle_length=final_length,
@@ -392,7 +326,6 @@ def run_full_prediction(user_profile, cycles):
         rmse=rmse,
     )
 
-    # ── Step 7: Save ModelMetrics ─────────────────────────
     ModelMetrics.objects.create(
         prediction=prediction,
         mae=mae or 0.0,
@@ -400,7 +333,6 @@ def run_full_prediction(user_profile, cycles):
         training_data_size=len(cycle_lengths),
     )
 
-    # ── Step 8: Auto-create Reminder (7 days before) ──────
     reminder_date = predicted_next_start - timedelta(days=7)
     if reminder_date >= date.today():
         Reminder.objects.update_or_create(
@@ -416,7 +348,6 @@ def run_full_prediction(user_profile, cycles):
             }
         )
 
-    # ── Step 9: Auto-save Suggestion ──────────────────────
     phase, cycle_day = get_current_cycle_phase(cycles)
     suggestion_text = _get_phase_suggestion(phase, in_pms)
     if suggestion_text:
@@ -426,7 +357,6 @@ def run_full_prediction(user_profile, cycles):
             suggestion_type="cycle",
         )
 
-    # ── Step 10: Build individual model predictions dict ──
     individual_preds = {}
     for model_name, info in model_results.items():
         if model_name.startswith("_"):
@@ -472,10 +402,6 @@ def _get_phase_suggestion(phase, in_pms):
     return suggestions.get(phase, "")
 
 
-# ═══════════════════════════════════════════════════════════
-# BASELINE COMPARISON  (NEW — for model comparison endpoint)
-# ═══════════════════════════════════════════════════════════
-
 def run_model_comparison(cycles):
     """
     Run full baseline comparison (Naive / Ridge / RF / SVR / EWMA / Ensemble).
@@ -491,23 +417,6 @@ def run_model_comparison(cycles):
     results = run_comparison(cycle_lengths, label=f"User Data ({len(cycles)} cycles)")
     return results
 
-"""
-ACID-safe wrappers for Flowcare's critical write operations.
-
-
-Why @transaction.atomic?
-  ATOMIC_REQUESTS=True covers the whole request, but these wrappers make the
-  intent explicit and also protect calls made from management commands,
-  background tasks, or tests that run outside an HTTP request.
-"""
-
-
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 1. Save daily log + emotional state together (all-or-nothing)
-# ─────────────────────────────────────────────────────────────────────────────
-
 @transaction.atomic
 def save_log_and_emotion(profile, log_date, log_data, emotion_result, cycle_day):
     """
@@ -518,7 +427,8 @@ def save_log_and_emotion(profile, log_date, log_data, emotion_result, cycle_day)
 
     Usage in views.py:
         from .services import save_log_and_emotion
-        save_log_and_emotion(profile, log_date, log_data, result, cycle_day)    """
+        save_log_and_emotion(profile, log_date, log_data, result, cycle_day)
+    """
     from .models import DailyLog, EmotionalState
 
     symptoms = log_data.get("symptoms", [])
@@ -552,11 +462,6 @@ def save_log_and_emotion(profile, log_date, log_data, emotion_result, cycle_day)
     )
 
     return log, created
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2. Save prediction + metrics + reminders together (all-or-nothing)
-# ─────────────────────────────────────────────────────────────────────────────
 
 @transaction.atomic
 def save_prediction_with_reminders(profile, prediction_data):
@@ -620,17 +525,11 @@ def save_prediction_with_reminders(profile, prediction_data):
         )
 
     return prediction
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 3. Delete cycle + cascade safely
-# ─────────────────────────────────────────────────────────────────────────────
-
 @transaction.atomic
 def delete_cycle_safe(profile, start_date):
     """
     Deletes a cycle record by start_date.
-+   Returns the count of deleted records.
+    Returns the count of deleted records.
     """
     from .models import CycleRecord
     deleted, _ = CycleRecord.objects.filter(user=profile, start_date=start_date).delete()

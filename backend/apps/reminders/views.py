@@ -1,12 +1,4 @@
-"""
-reminders/views.py — Fully Upgraded.
-
-Endpoints:
-  GET  /reminders/status/    → today's active reminder (existing, fixed)
-  GET  /reminders/all/       → all pending reminders from DB (NEW)
-  GET  /reminders/today/     → reminders due exactly today (NEW)
-  POST /reminders/dismiss/   → dismiss a reminder by ID (NEW)
-"""
+"""Reminder API views."""
 
 import json
 import logging
@@ -31,8 +23,6 @@ def reminder_status(request):
     GET /reminders/status/
     Returns today's active period reminder message (if any).
     Used by chatbot and dashboard alert banner.
-
-    FIXED: cycles filtered by userprofile correctly.
     """
     cycles = list(
         CycleRecord.objects.filter(
@@ -53,7 +43,6 @@ def all_reminders(request):
     """
     GET /reminders/all/
     Returns all pending reminders from DB for this user.
-    Includes days_until for frontend countdown display.
     """
     reminders = get_all_reminders(request.user.userprofile)
     return JsonResponse({
@@ -67,7 +56,6 @@ def todays_reminders(request):
     """
     GET /reminders/today/
     Returns reminders due exactly today.
-    Called on page load to show urgent alert banners.
     """
     reminders = get_todays_reminders(request.user.userprofile)
     return JsonResponse({

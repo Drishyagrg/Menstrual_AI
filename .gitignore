@@ -16,3 +16,13 @@ db.sqlite3
 node_modules/
 schema.sql
 API_CONTRACTS/
+
+
+\flowcare_evaluation.ipynb
+\E:\Mentrual_AI\backend\chart_accuracy_by_tier.png
+\E:\Mentrual_AI\backend\chart_actual_vs_predicted.png
+\E:\Mentrual_AI\backend\chart_chatbot_accuracy.png
+\backend/chart_emotional_state.png
+\E:\Mentrual_AI\backend\chart_model_comparison.png
+
+\docs

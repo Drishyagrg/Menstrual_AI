@@ -131,9 +131,8 @@ def forgot_password_view(request):
         except (BadHeaderError, Exception):
             logger.exception("Password reset email send failed for user_id=%s", user.id)
     except User.DoesNotExist:
-        pass  # don't reveal whether email exists or not
+        pass  
 
-    # always return success — security best practice
     return JsonResponse({"status": "If that email exists, a reset link has been sent."})
 
 
